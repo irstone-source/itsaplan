@@ -43,8 +43,12 @@ as the source of time.
   never sent. Blocks (app, window title, website domain, start and end) are held in a
   local outbox until the person approves them in `plan-time review`; a block they untick
   is deleted on the computer and never sent.
-- An end-of-day sweep (section 9) sends no window titles. Internal and unclear time
-  leaves the computer as one total per day; personal time does not leave it at all.
+- Window titles never leave the computer. A block sent to a ticket, from a sweep or a
+  session docket, carries an empty title. Internal and unclear time leaves the computer as
+  one total per day; personal time does not leave it at all.
+- A block is uploaded under a key that is an HMAC of its local key with a secret kept in
+  `~/.local/share/plan-time/secret`. The local key hashes the window title, so the server
+  cannot test a guessed title against the uploaded one.
 - The only thing sent without a review is the heartbeat: device name, platform, agent
   version and whether ActivityWatch is running. It carries no activity.
 - Screenshots are taken only during a ticket session (`plan-time start`), every 5
@@ -59,9 +63,10 @@ as the source of time.
 - On a Mac, a large screenshot is downscaled on the computer before review.
 - Screenshots are kept on the computer and sent only when the person attaches the docket,
   and only the ones left ticked.
-- The docket comment contains the session's app names, window titles and sites, the
-  ticked screenshots and the evidence or blocker the person wrote. An `@` handle or markdown in a window title is
-  neutralised, so a title mentions nobody and adds no formatting.
+- The docket comment contains the session's app names and sites, the ticked screenshots
+  and the evidence or blocker the person wrote. Window titles are shown on the local review
+  page only. An `@` handle or markdown in an app name is neutralised, so it mentions nobody
+  and adds no formatting.
 - An attached screenshot is a ticket attachment. Its raw link
   (`/attachments/<id>/raw`) opens without signing in, so anyone who has the link can view
   it. The id is random and is not listed anywhere outside the ticket.
@@ -170,8 +175,8 @@ a block offers "Always ignore". An owner can promote a personal rule to a team r
   - `watch`: sync every 15 minutes in the foreground, and take a session's screenshots
     while one is open.
   - `review`: the end-of-day sweep (section 9). Opens the local review page for the
-    outbox, which holds the time outside ticket sessions. `--yes` puts every row in
-    Unclear after a y/N in the terminal, for scripted use.
+    outbox, which holds the time outside ticket sessions. There is no way to send without
+    the page.
   - `start CON-12 [--agent "<name>"]`: checks the ticket exists, records the session start
     and asks before moving the ticket to its project's first started column.
   - `pause`, `resume`, `discard` (deletes the session folder).
@@ -417,6 +422,12 @@ page; **Check** runs verify on that row only.
 Attaching a docket takes the session's time out of the outbox, so what is left there at the
 end of the day is the time outside ticket sessions. `plan-time review` sorts it.
 
+**Time is handled once.** The agent keeps a list of the spans it has sent or deleted
+(`~/.local/share/plan-time/data/swept.json`, kept 9 days). A sync that reads a block again,
+because it was still growing or because calls are read back 7 days every time, puts only the
+part outside those spans in the outbox. That part is keyed by the block's key and its own
+start, so it reaches Plan as a new block.
+
 **The page.** Blocks are grouped by day (Europe/London), and within a day by app + site:
 one row per group, which expands to its blocks. Each row goes in one pile:
 
@@ -444,16 +455,26 @@ rest to Internal" fills the rest. The page lists exactly what Send will upload.
 No window title is sent in a sweep.
 
 **Resumable.** Send writes a sweep file on the computer with the sweep id and each step
-done (tickets created, blocks sent, totals sent). A Send that stops part way resumes from
-there: no ticket is created twice, and the day totals are keyed by the sweep id.
+done (tickets asked for and created, blocks sent, totals sent). A Send that stops part way
+resumes from there. A ticket that was asked for but not recorded is looked up among the
+person's open tickets before it is created again, and the day totals are keyed by the sweep
+id. A day older than Plan accepts (8 London days) is deleted, not sent, and the terminal
+says so.
+
+**Refused tickets.** A ticket the person can read but not edit is refused by Plan. Its blocks
+stay in the outbox and the terminal says so, so the next review can put them elsewhere.
 
 **The week breakdown.** `GET /projects/:key/time/team` gives each member a `week` for the
-week starting Monday 00:00 London (`?weekStart=YYYY-MM-DD` for an earlier Monday):
+week starting Monday 00:00 London (`?weekStart=YYYY-MM-DD` for an earlier Monday). A project
+owner sees the blocks whose ticket or initiative is in that project. Pending time and the
+internal and unclear day totals belong to no project, so they are filled in on an internal
+project only. An account with god mode sees each member's whole week across all projects.
 
 - `sessionSeconds`: confirmed blocks with `via = 'session'` or no `via`
 - `sweptSeconds`: confirmed blocks with `via = 'sweep'`
 - `newWorkSeconds`: confirmed blocks with `via = 'sweep-new'`
-- `internalSeconds`, `unclearSeconds`: the sums of the person's day totals
+- `internalSeconds`, `unclearSeconds`: the sums of the person's day totals, each day capped
+  at 24 hours across sweeps and devices
 - `unplannedPercent`: round(100 × (new work + unclear) ÷ all five), null when nothing was
   recorded
 

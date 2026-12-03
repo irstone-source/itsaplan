@@ -1,6 +1,6 @@
 # Time capture: notice to staff
 
-Cambray Design Ltd, 21 November 2026. This notice is given under UK GDPR before anyone
+Cambray Design Ltd, 21 November 2026, updated 3 December 2026. This notice is given under UK GDPR before anyone
 installs the time capture agent. Keep it with your other staff documents.
 
 ## What is collected
@@ -33,9 +33,10 @@ your computer.
 Screenshots are kept on your computer. When you finish the ticket
 (`plan-time finish CON-12`), a review page on your computer shows every screenshot; untick
 any you do not want sent. Only the screenshots you leave ticked are sent, and only when you
-attach the evidence docket. The docket itself contains the session's app names, window
-titles and websites, the ticked screenshots and what you write as the evidence the work
-is complete, or the blocker.
+attach the evidence docket. The docket itself contains the session's app names and
+websites, the ticked screenshots and what you write as the evidence the work is complete,
+or the blocker. Window titles are not sent: they are shown on the review page on your
+computer only.
 
 **End-of-day review.** `plan-time review` shows the time outside your ticket sessions,
 grouped by day and by app and website. You put each row in one pile, and the page lists
@@ -89,10 +90,12 @@ from it.
   tools it used, the files it named and its answer). Until a person approves it, the draft
   is visible only to people who can edit the ticket, and it is added to the ticket only
   when one of them attaches it.
-- Project owners see, per person: whether a device is set up, when it last synced, the
-  total confirmed and pending hours this week, and a weekly breakdown: hours in ticket
-  sessions, swept to tickets, new scope-change work, internal and unclear, and the share
-  that was unplanned (new scope-change work plus unclear). Not what the blocks are.
+- Project owners see, per person: whether a device is set up, when it last synced, and
+  the hours confirmed to that project's tickets this week, split into ticket sessions,
+  swept to tickets and new scope-change work. On Cambray's internal project, and for the
+  people with god mode (Ian and Jo), this also covers your pending hours, your daily internal and
+  unclear totals and the share that was unplanned (new scope-change work plus unclear),
+  across all projects. Nobody sees what the blocks are.
 - Suggestions are made by rules on the server. No AI model sees your blocks unless you
   review them in your own Claude through MCP.
 
