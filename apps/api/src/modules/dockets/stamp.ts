@@ -249,7 +249,7 @@ export async function verifyDocket(docketId: number): Promise<VerifyResult> {
         .where(eq(issueActivity.id, row.commentId))
     : [];
   const posted = [docketComment(row), docketComment(row, COMPLETE_BEFORE)];
-  if (!comment || comment.editedAt || !posted.includes(comment.body)) {
+  if (!comment || comment.editedAt || comment.body === null || !posted.includes(comment.body)) {
     problems.push('The posted comment was edited or deleted');
   }
   problems.push(...(await attachmentProblems(row)));

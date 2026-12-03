@@ -271,7 +271,7 @@ describe('verify', () => {
     await db
       .update(issueActivity)
       .set({
-        body: posted!.body.replace('Complete, pending review', 'Complete \u2014 pending review'),
+        body: posted!.body!.replace('Complete, pending review', 'Complete \u2014 pending review'),
       })
       .where(eq(issueActivity.id, row!.commentId!));
     const earlier = (await member.dockets({ docketId: docket.id }).verify.get()).data!;
