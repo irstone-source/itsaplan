@@ -168,7 +168,7 @@ describe('session dockets', () => {
     const body = posted[0]!.body!;
     expect(body).toMatch(
       new RegExp(
-        `^\\*\\*Evidence docket \`D-CON-1-001\`\\*\\* · stamped \\d{1,2} \\w{3} \\d{4} \\d{2}:\\d{2} UK \\(\\d{2}:\\d{2} UTC\\) · Complete — pending review · \\[Open docket\\]\\(/docket/${docket.id}\\)\n\n## Evidence docket: CON-1`,
+        `^\\*\\*Evidence docket \`D-CON-1-001\`\\*\\* · stamped \\d{1,2} \\w{3} \\d{4} \\d{2}:\\d{2} UK \\(\\d{2}:\\d{2} UTC\\) · Complete, pending review · \\[Open docket\\]\\(/docket/${docket.id}\\)\n\n## Evidence docket: CON-1`,
       ),
     );
 
@@ -261,6 +261,21 @@ describe('verify', () => {
     expect(ok.status).toBe(200);
     expect(ok.data).toMatchObject({ status: 'verified', problems: [] });
     expect(ok.data!.checkedAt).toBeInstanceOf(Date);
+
+    // A docket stamped by an earlier release was posted with the old complete wording.
+    const [row] = await db.select().from(issueDocket).where(eq(issueDocket.id, docket.id));
+    const [posted] = await db
+      .select({ body: issueActivity.body })
+      .from(issueActivity)
+      .where(eq(issueActivity.id, row!.commentId!));
+    await db
+      .update(issueActivity)
+      .set({
+        body: posted!.body.replace('Complete, pending review', 'Complete \u2014 pending review'),
+      })
+      .where(eq(issueActivity.id, row!.commentId!));
+    const earlier = (await member.dockets({ docketId: docket.id }).verify.get()).data!;
+    expect(earlier).toMatchObject({ status: 'verified', problems: [] });
 
     await member.attachments({ publicId: shot }).put({
       file: new File(['after'], 'shot.png', { type: 'image/png' }),

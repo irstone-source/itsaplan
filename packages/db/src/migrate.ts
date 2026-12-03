@@ -26,11 +26,17 @@ const db = drizzle(migrationClient);
 const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url));
 
 // A build's own tables, kept apart from the core's: its migrations folder, applied after
-// the core's under the same lock and backup, with a bookkeeping table of its own. The
-// Cambray build's folder is the default, so every database this code migrates gets its
-// tables without an environment variable.
-const buildFolder =
-  process.env.BUILD_MIGRATIONS_DIR || fileURLToPath(new URL('../cambray', import.meta.url));
+// the core's under the same lock and backup, with a bookkeeping table of its own. This is
+// the Cambray build, so its folder is always the build folder; another folder named in
+// BUILD_MIGRATIONS_DIR would leave the database without the Cambray tables.
+const buildFolder = fileURLToPath(new URL('../cambray', import.meta.url));
+const otherBuild = process.env.BUILD_MIGRATIONS_DIR;
+if (otherBuild && otherBuild.replace(/\/+$/, '') !== buildFolder) {
+  throw new Error(
+    `BUILD_MIGRATIONS_DIR is set to ${otherBuild}. This build applies ${buildFolder}; ` +
+      'unset BUILD_MIGRATIONS_DIR.',
+  );
+}
 const BUILD_TABLE = '__build_migrations';
 const readJournal = (folder: string) =>
   JSON.parse(readFileSync(`${folder}/meta/_journal.json`, 'utf8'));
@@ -88,13 +94,27 @@ const recorded = hasLedger
   ? await migrationClient<{ id: number; created_at: string }[]>`
     select id, created_at from drizzle.__drizzle_migrations`
   : [];
-const orphans = recorded.filter((r) => !known.has(Number(r.created_at)));
+// A record newer than the newest journal entry was written by a later release, whose images
+// were rolled back without its database: it is kept, so rolling forward again does not re-run
+// that release's migrations.
+const newest = Math.max(0, ...known);
+const orphans = recorded.filter(
+  (r) => !known.has(Number(r.created_at)) && Number(r.created_at) < newest,
+);
+const later = recorded.filter((r) => Number(r.created_at) > newest);
+if (later.length > 0) {
+  console.warn(
+    `⚠️ ${later.length} migration record(s) are newer than this release. A later release ` +
+      'migrated this database; restore the backup that matches this release.',
+  );
+}
 // The core migrations drizzle will apply once the orphans are gone: the journal entries
 // newer than the newest record still in it. An empty ledger is a new database, which
 // has nothing to dump (the rule pendingMigrations applies).
+const orphanIds = new Set(orphans.map((r) => r.id));
 const lastKept = Math.max(
   0,
-  ...recorded.filter((r) => known.has(Number(r.created_at))).map((r) => Number(r.created_at)),
+  ...recorded.filter((r) => !orphanIds.has(r.id)).map((r) => Number(r.created_at)),
 );
 const corePending =
   recorded.length === 0
@@ -105,9 +125,7 @@ const corePending =
         .map((e) => e.tag);
 const pending = [
   ...corePending,
-  ...(buildFolder
-    ? await pendingMigrations(migrationClient, readJournal(buildFolder), BUILD_TABLE)
-    : []),
+  ...(await pendingMigrations(migrationClient, readJournal(buildFolder), BUILD_TABLE)),
 ];
 const skipBackup = process.env.SKIP_PRE_MIGRATION_BACKUP === '1';
 let backup = null;
@@ -133,7 +151,7 @@ if (orphans.length > 0) {
 
 console.log('⏳ Running migrations...');
 await migrate(db, { migrationsFolder });
-if (buildFolder) await migrate(db, { migrationsFolder: buildFolder, migrationsTable: BUILD_TABLE });
+await migrate(db, { migrationsFolder: buildFolder, migrationsTable: BUILD_TABLE });
 if (pending.length > 0) await recordMigrationRun(migrationClient, pending);
 if (backup) await recordBackup(migrationClient, backup);
 const removed = await pruneBackups();

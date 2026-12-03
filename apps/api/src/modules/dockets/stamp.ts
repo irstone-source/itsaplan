@@ -177,9 +177,13 @@ export function docketLabel(number: string | null): string {
   return `**Evidence docket \`${number}\`**`;
 }
 
-// The exact comment a stamped docket is posted as.
-export function docketComment(row: DocketRow): string {
-  const outcome = row.outcome === 'blocked' ? 'Blocked' : 'Complete — pending review';
+// The exact comment a stamped docket is posted as. Dockets stamped before v1.13.0-cambray.1
+// were posted with the old complete wording, which verification still accepts.
+const COMPLETE = 'Complete, pending review';
+const COMPLETE_BEFORE = 'Complete \u2014 pending review';
+
+export function docketComment(row: DocketRow, complete = COMPLETE): string {
+  const outcome = row.outcome === 'blocked' ? 'Blocked' : complete;
   const header =
     `${docketLabel(row.number)} · stamped ${stampText(row.stampedAt!)} · ${outcome} · ` +
     `[Open docket](/docket/${row.id})`;
@@ -244,7 +248,8 @@ export async function verifyDocket(docketId: number): Promise<VerifyResult> {
         .from(issueActivity)
         .where(eq(issueActivity.id, row.commentId))
     : [];
-  if (!comment || comment.editedAt || comment.body !== docketComment(row)) {
+  const posted = [docketComment(row), docketComment(row, COMPLETE_BEFORE)];
+  if (!comment || comment.editedAt || !posted.includes(comment.body)) {
     problems.push('The posted comment was edited or deleted');
   }
   problems.push(...(await attachmentProblems(row)));
