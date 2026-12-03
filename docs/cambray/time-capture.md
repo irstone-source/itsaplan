@@ -85,7 +85,7 @@ as the source of time.
   anyone installs.
 - Retention: unconfirmed blocks are deleted after 30 days, and ignored blocks after 7.
 
-## 3. Data (migration `0175_cambray.sql`, re-runnable)
+## 3. Data (Cambray migration `packages/db/cambray/0000_cambray.sql`, re-runnable)
 
 **`time_device`** — one row per computer of a person:
 - `id`, `user_id` (FK, cascade), `name`, `platform` (`darwin`, `win32` or `linux`)

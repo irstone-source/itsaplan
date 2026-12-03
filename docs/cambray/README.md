@@ -13,9 +13,9 @@ the instance holds, how the team uses it, and how it is changed and deployed.
 | Sign-in | Google (Cambray Workspace accounts). Email and password sign-in is off. |
 | Brand | "Cambray", accent #00E5CC, ring mark on a dark tile (`scripts/cambray-mark-tile.svg`); light theme: the press kit "Dark on Light" ink mark (#1A1A1A) on a white tile (`scripts/cambray-mark-tile-light.svg`) |
 | Hosting | Railway project `itsaplan`: services `api`, `web`, `worker`, `bot`, `postgres` |
-| Code | github.com/irstone-source/itsaplan, branch `feat/v1.10-cambray`; `feat/evidence-dockets` holds v1.10.0-cambray.2 on top of it |
+| Code | github.com/irstone-source/itsaplan, branch `feat/v1.13-cambray` (upstream v1.13.0 merged into `feat/evidence-dockets`) |
 | Images | built in the public mirror github.com/irstone-source/itsaplan-images (AGPL source) |
-| Version | upstream v1.10.0 plus the Cambray changes, released as `v1.10.0-cambray.N`. Pending: `v1.10.0-cambray.2` (evidence dockets: approval-gated time capture, ticket sessions with screenshots, agent run dockets) |
+| Version | upstream v1.13.0 plus the Cambray changes, released as `v1.13.0-cambray.N`. Live: `v1.10.0-cambray.3`. Upgrade notes: `docs/cambray/upgrade-v1.13.md` |
 
 ## 2. How the work is organised
 
@@ -211,9 +211,15 @@ The database keeps the newer migrations; to restore the data as well, load the m
 `prod-<time>.sql.gz` (instructions are printed by `--rollback`).
 
 Updating from upstream: merge the upstream release tag into the branch, fix conflicts, check,
-push and ship. Upstream migration numbers win: a Cambray schema change goes in a new,
-re-runnable migration after upstream's, and `migrate.ts` drops ledger records of migrations
-that were renumbered away. Rehearse on a restored production backup before shipping.
+push and ship. Cambray's schema is in `packages/db/cambray/`, its own migrations folder with
+its own journal. `migrate.ts` applies it after upstream's migrations and records it in
+`drizzle.__build_migrations`, so upstream numbering never collides with it. A Cambray schema
+change is a new hand-written, re-runnable file in that folder plus a journal entry with a
+newer `when`. Do not run `bun run db:generate` for a Cambray change: drizzle-kit compares
+against upstream's snapshots, which do not hold the Cambray tables, and would write them into
+an upstream-numbered migration. Apply migrations with `packages/db/src/migrate.ts` (or
+`bun run db:migrate:test`), never `bun run db:migrate`, which is drizzle-kit and skips the
+Cambray folder. Rehearse on a restored production backup before shipping.
 
 ### Local development and tests
 
