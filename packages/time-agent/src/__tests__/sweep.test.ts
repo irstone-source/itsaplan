@@ -65,7 +65,10 @@ interface Request {
   json: unknown;
 }
 
-function fakePlan(failBlocksOnce = false): { fetch: Fetch; requests: Request[] } {
+function fakePlan(
+  failBlocksOnce = false,
+  failTicketReply = false,
+): { fetch: Fetch; requests: Request[] } {
   const requests: Request[] = [];
   let failBlocks = failBlocksOnce;
   let created = 0;
@@ -76,7 +79,12 @@ function fakePlan(failBlocksOnce = false): { fetch: Fetch; requests: Request[] }
     requests.push({ method, path, json });
     const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
     if (path === '/me/time/open-tickets') {
-      return reply([{ id: 42, identifier: 'CON-158', title: 'Build it', projectKey: 'CON' }]);
+      return reply([
+        { id: 42, identifier: 'CON-158', title: 'Build it', projectKey: 'CON' },
+        ...(created
+          ? [{ id: 101, identifier: 'CON-201', title: 'New login page', projectKey: 'CON' }]
+          : []),
+      ]);
     }
     if (path === '/projects') {
       return reply([{ key: 'CON', ref: 'cambray.CON', name: 'Consulting', extra: 1 }]);
@@ -86,6 +94,10 @@ function fakePlan(failBlocksOnce = false): { fetch: Fetch; requests: Request[] }
     }
     if (path === '/time/agent/tickets') {
       created++;
+      if (failTicketReply) {
+        failTicketReply = false;
+        return reply({ error: 'gone' }, 400);
+      }
       return reply(
         { id: 100 + created, identifier: `CON-${200 + created}`, title: json.title },
         201,
@@ -96,7 +108,15 @@ function fakePlan(failBlocksOnce = false): { fetch: Fetch; requests: Request[] }
         failBlocks = false;
         return reply({ error: 'bad' }, 400);
       }
-      return reply({ inserted: json.blocks.length, updated: 0, skipped: 0 });
+      const refused = json.blocks
+        .filter((b: { issueId?: number }) => b.issueId === 90)
+        .map((b: { sourceKey: string }) => b.sourceKey);
+      return reply({
+        inserted: json.blocks.length - refused.length,
+        updated: 0,
+        skipped: refused.length,
+        refused,
+      });
     }
     if (path === '/time/agent/day-totals') return reply({ inserted: json.days.length, skipped: 0 });
     return reply({ error: 'not found' }, 404);
@@ -120,7 +140,7 @@ async function open(plan: ReturnType<typeof fakePlan>) {
   const reviewing = reviewOutbox(
     config(),
     new PlanClient('https://plan.test', 'key', { fetch: plan.fetch, backoffMs: 1 }),
-    { yes: false, log: (m) => logs.push(m), openUrl: (url) => opened(url), now: NOW },
+    { log: (m) => logs.push(m), openUrl: (url) => opened(url), now: NOW },
   );
   const url = await reviewUrl;
   const token = new URL(url).searchParams.get('token')!;
@@ -168,6 +188,7 @@ describe('end-of-day sweep', () => {
     const { reviewing, html, post } = await open(plan);
     expect(plan.requests.map((r) => r.path).sort()).toEqual(['/me/time/open-tickets', '/projects']);
     expect(html).toContain('"ref":"CON-158"');
+    expect(() => new Function(html.split('<script>')[1]!.split('</script>')[0]!)).not.toThrow();
     expect((await post('approve', { rows: await piles() })).status).toBe(200);
     expect(await reviewing).toBe(3);
 
@@ -252,7 +273,6 @@ describe('end-of-day sweep', () => {
       config(),
       new PlanClient('https://plan.test', 'key', { fetch: plan.fetch }),
       {
-        yes: false,
         log: () => {},
         openUrl: () => {
           throw new Error('no page on resume');
@@ -284,35 +304,99 @@ describe('end-of-day sweep', () => {
     expect((await readOutbox()).map((b) => b.endedAt)).toEqual(['2026-11-02T13:25:00.000Z']);
   });
 
-  it('--yes sends every row as Unclear after a yes, and nothing after a no', async () => {
-    await addToOutbox(outbox());
+  it('offers only the new part of a block that grew after it was swept', async () => {
+    const first = block('Mail', '09:00', '09:30', 'inbox');
+    await addToOutbox([first]);
     const plan = fakePlan();
-    const client = new PlanClient('https://plan.test', 'key', { fetch: plan.fetch });
-    const questions: string[] = [];
-    const run = (answer: boolean) =>
-      reviewOutbox(config(), client, {
-        yes: true,
-        log: () => {},
-        openUrl: () => {
-          throw new Error('no page with --yes');
-        },
-        confirm: async (q) => {
-          questions.push(q);
-          return answer;
-        },
-        now: NOW,
-      });
-    expect(await run(false)).toBe(0);
-    expect(plan.requests).toEqual([]);
-    expect(await run(true)).toBe(0);
-    expect(questions).toEqual([
-      'Send these 7 blocks as Unclear day totals? (y/N)',
-      'Send these 7 blocks as Unclear day totals? (y/N)',
+    const one = await open(plan);
+    const [group] = groupRows([first]);
+    await one.post('approve', { rows: { [group.id]: { pile: 'internal' } } });
+    await one.reviewing;
+    await addToOutbox([{ ...first, endedAt: '2026-11-02T10:00:00.000Z' }]);
+    const waiting = await readOutbox();
+    expect(waiting.map((b) => [b.startedAt, b.endedAt])).toEqual([
+      ['2026-11-02T09:30:00.000Z', '2026-11-02T10:00:00.000Z'],
     ]);
-    expect(plan.requests.map((r) => r.path)).toEqual(['/time/agent/day-totals']);
-    expect((plan.requests[0].json as { days: unknown[] }).days).toEqual([
-      { date: '2026-11-02', internalSeconds: 0, unclearSeconds: 8400 },
-    ]);
+    expect(waiting[0].sourceKey).not.toBe(first.sourceKey);
+    const two = await open(plan);
+    await two.post('approve', { rows: { [groupRows(waiting)[0].id]: { pile: 'internal' } } });
+    await two.reviewing;
+    const days = plan.requests
+      .filter((r) => r.path === '/time/agent/day-totals')
+      .map((r) => (r.json as { days: Array<{ internalSeconds: number }> }).days[0].internalSeconds);
+    expect(days).toEqual([1800, 1800]);
+    await addToOutbox([{ ...first, endedAt: '2026-11-02T10:00:00.000Z' }]);
     expect(await readOutbox()).toEqual([]);
+  });
+
+  it('does not offer a swept call again when the calls are read again', async () => {
+    const call: Block = { ...block('Phone', '15:00', '15:20', 'Call with Kate'), source: 'call' };
+    await addToOutbox([call]);
+    const plan = fakePlan();
+    const { reviewing, post } = await open(plan);
+    await post('approve', { rows: { [groupRows([call])[0].id]: { pile: 'personal' } } });
+    await reviewing;
+    await addToOutbox([call]);
+    expect(await readOutbox()).toEqual([]);
+  });
+
+  it('uploads a key the window title cannot be tested against', async () => {
+    const code = block('Code', '09:00', '09:30', 'fix CON-158 secret');
+    await addToOutbox([code]);
+    const plan = fakePlan();
+    const { reviewing, post } = await open(plan);
+    await post('approve', {
+      rows: { [groupRows([code])[0].id]: { pile: 'ticket', ticket: 'CON-158' } },
+    });
+    await reviewing;
+    const sent = plan.requests.find((r) => r.path === '/time/agent/blocks')!.json as {
+      blocks: Block[];
+    };
+    expect(sent.blocks[0].sourceKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(sent.blocks[0].sourceKey).not.toBe(code.sourceKey);
+  });
+
+  it('keeps blocks on this computer when Plan refuses their ticket', async () => {
+    const code = block('Code', '09:00', '09:30', 'x');
+    await addToOutbox([code]);
+    const plan = fakePlan();
+    const { reviewing, post, logs } = await open(plan);
+    await post('approve', {
+      rows: { [groupRows([code])[0].id]: { pile: 'ticket', ticket: 'CON-9' } },
+    });
+    expect(await reviewing).toBe(0);
+    expect(logs.some((m) => m.includes('you cannot edit that ticket'))).toBe(true);
+    expect((await readOutbox()).map((b) => b.sourceKey)).toEqual([code.sourceKey]);
+  });
+
+  it('finds the ticket a stopped run created instead of creating it again', async () => {
+    await addToOutbox(outbox());
+    const plan = fakePlan(false, true);
+    const { reviewing, post } = await open(plan);
+    await post('approve', { rows: await piles() });
+    await expect(reviewing).rejects.toThrow();
+    const resumed = await reviewOutbox(
+      config(),
+      new PlanClient('https://plan.test', 'key', { fetch: plan.fetch }),
+      { log: () => {}, openUrl: () => {}, now: NOW },
+    );
+    expect(resumed).toBe(3);
+    expect(plan.requests.filter((r) => r.path === '/time/agent/tickets')).toHaveLength(1);
+  });
+
+  it('says so when a resumed sweep is too late to send a day total', async () => {
+    await addToOutbox(outbox());
+    const plan = fakePlan(true);
+    const { reviewing, post } = await open(plan);
+    await post('approve', { rows: await piles() });
+    await expect(reviewing).rejects.toThrow('failed with 400');
+    const logs: string[] = [];
+    await reviewOutbox(
+      config(),
+      new PlanClient('https://plan.test', 'key', { fetch: plan.fetch }),
+      { log: (m) => logs.push(m), openUrl: () => {}, now: new Date('2026-11-12T18:00:00.000Z') },
+    );
+    expect(logs.some((m) => m.includes('1 day is now too old'))).toBe(true);
+    expect(plan.requests.some((r) => r.path === '/time/agent/day-totals')).toBe(false);
   });
 });

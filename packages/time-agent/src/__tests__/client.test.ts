@@ -70,7 +70,7 @@ describe('upload', () => {
     const client = new PlanClient('https://plan.test', 'secret', { fetch, backoffMs: 1 });
     const blocks = Array.from({ length: CHUNK_SIZE + 1 }, (_, i) => block(i));
     const result = await client.uploadBlocks('mac', blocks);
-    expect(result).toEqual({ inserted: 2, updated: 0, skipped: 0 });
+    expect(result).toEqual({ inserted: 2, updated: 0, skipped: 0, refused: [] });
     expect(calls).toHaveLength(2);
     expect(calls[0].url).toBe('https://plan.test/time/agent/blocks');
     expect(calls[0].headers['x-api-key']).toBe('secret');

@@ -46,10 +46,9 @@ Usage: plan-time <command> [options]
                             outbox on this computer; nothing is sent
   watch [--calls]           sync every 15 minutes, in the foreground; takes the session's
                             screenshots while a session is open
-  review [--yes]            the end-of-day sweep: open the page that sorts the outbox into
+  review                    the end-of-day sweep: open the page that sorts the outbox into
                             ticket, internal, personal and unclear piles, then send what
-                            each pile sends; --yes lists the blocks here and sends them
-                            all as Unclear day totals
+                            each pile sends
   start <TICKET> [--agent <name>]
                             open a work session on a ticket and take a screenshot every
                             5 minutes, in the foreground
@@ -67,7 +66,7 @@ Usage: plan-time <command> [options]
 
 --calls also reads iPhone calls synced to this Mac (needs Full Disk Access).`;
 
-const FLAGS = new Set(['--calls', '--dry-run', '--keep', '--yes']);
+const FLAGS = new Set(['--calls', '--dry-run', '--keep']);
 
 const SKIPPED: Partial<Record<ShotResult, string>> = {
   afk: 'you are away',
@@ -216,15 +215,10 @@ async function sessionDeps(): Promise<{ config: Config; deps: SessionDeps }> {
   return { config, deps };
 }
 
-async function review(flags: Set<string>): Promise<void> {
+async function review(): Promise<void> {
   const config = await requireConfig();
   const client = new PlanClient(config.url, await requireApiKey());
-  await reviewOutbox(config, client, {
-    yes: flags.has('--yes'),
-    log,
-    openUrl,
-    confirm: process.stdin.isTTY ? confirm : undefined,
-  });
+  await reviewOutbox(config, client, { log, openUrl });
 }
 
 async function start(identifier: string | undefined, agent: string | null): Promise<void> {
@@ -357,7 +351,7 @@ async function main(argv: string[]): Promise<void> {
       return;
     }
     case 'review':
-      return review(flags);
+      return review();
     case 'start':
       return start(args[0], agent);
     case 'pause':

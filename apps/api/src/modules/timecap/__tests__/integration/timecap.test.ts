@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
 import { auth } from '@repo/auth';
+import { db, timeRule } from '@repo/db';
+import { eq } from 'drizzle-orm';
 import { resetDb } from '#tests/helpers/db';
 import { apiKeyApi, type Api, createProject } from '#tests/helpers/app';
 import { addProjectMember } from '#tests/helpers/members';
@@ -94,9 +96,9 @@ describe('Time capture', () => {
     expect(beat.data).toMatchObject({ name: 'mac', platform: 'darwin', trackerOk: true });
 
     const first = await upload(agent, [block('k1'), block('k2', { offset: 30, title: 'Inbox' })]);
-    expect(first).toEqual({ inserted: 2, updated: 0, skipped: 0 });
+    expect(first).toEqual({ inserted: 2, updated: 0, skipped: 0, refused: [] });
     const again = await upload(agent, [block('k1'), block('k2', { offset: 30, title: 'Inbox' })]);
-    expect(again).toEqual({ inserted: 0, updated: 2, skipped: 0 });
+    expect(again).toEqual({ inserted: 0, updated: 2, skipped: 0, refused: [] });
 
     const day = await myDay(member.api);
     expect(day.blocks).toHaveLength(2);
@@ -142,7 +144,7 @@ describe('Time capture', () => {
       block('k1', { title: 'Changed' }),
       block('k2', { offset: 30, title: 'Changed' }),
     ]);
-    expect(res).toEqual({ inserted: 0, updated: 0, skipped: 2 });
+    expect(res).toEqual({ inserted: 0, updated: 0, skipped: 2, refused: [] });
     day = await myDay(god.api);
     expect(day.blocks.map((x) => [x.status, x.title])).toEqual([
       ['confirmed', 'Campaigns - Google Ads'],
@@ -330,6 +332,7 @@ describe('Time capture', () => {
       inserted: 0,
       updated: 0,
       skipped: 1,
+      refused: [],
     });
     expect((await myDay(god.api)).totals.capturedSeconds).toBe(5400);
   });
@@ -501,6 +504,16 @@ describe('Time capture', () => {
     expect((await myDay(stranger.api)).blocks[0]!.suggestion).toMatchObject({
       initiative: { id: fge.id },
     });
+
+    // An ignore rule names no ticket, so it cannot be shared; one shared before reaches no one.
+    const ignore = (
+      await god.api.me.time.rules.post({ field: 'app', pattern: 'Google Chrome', ignore: true })
+    ).data!;
+    expect((await con.time.rules({ ruleId: ignore.id }).promote.post()).status).toBe(400);
+    await db.update(timeRule).set({ userId: null }).where(eq(timeRule.id, ignore.id));
+    expect((await stranger.api.me.time.rules.get()).data).toMatchObject([{ id: rule.id }]);
+    await upload(stranger.api, [block('s2', { offset: 60 })]);
+    expect((await myDay(stranger.api)).blocks.map((b) => b.status)).toEqual(['pending', 'pending']);
   });
 
   it('refuses a change to a block of a closed week, unless god', async () => {
@@ -675,7 +688,7 @@ describe('Time capture', () => {
         block('a2', { offset: 20 }),
         block('a3', { offset: old, issueId: ticket.id }),
       ]),
-    ).toEqual({ inserted: 3, updated: 0, skipped: 0 });
+    ).toEqual({ inserted: 3, updated: 0, skipped: 0, refused: [] });
     const [allocated, loose] = (await myDay(member.api)).blocks;
     expect(allocated).toMatchObject({
       status: 'confirmed',
@@ -696,6 +709,7 @@ describe('Time capture', () => {
       inserted: 0,
       updated: 0,
       skipped: 1,
+      refused: [],
     });
 
     const reader = await createRole(god.api, 'CON', {
@@ -707,13 +721,14 @@ describe('Time capture', () => {
     for (const api of [readOnly, stranger.api]) {
       expect(
         await upload(api, [block('r1', { issueId: ticket.id }), block('r2', { offset: 30 })]),
-      ).toEqual({ inserted: 1, updated: 0, skipped: 1 });
+      ).toEqual({ inserted: 1, updated: 0, skipped: 1, refused: ['r1-00000000'] });
       expect((await myDay(api)).blocks).toMatchObject([{ status: 'pending' }]);
     }
     expect(await upload(god.api, [block('g1', { issueId: ticket.id + 1000 })])).toEqual({
       inserted: 0,
       updated: 0,
       skipped: 1,
+      refused: ['g1-00000000'],
     });
     expect((await god.api.issues({ issueId: ticket.id }).worklogs.get()).data).toHaveLength(1);
   });

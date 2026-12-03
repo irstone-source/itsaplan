@@ -7,17 +7,16 @@ import { parseIdentifier, type IssueRef, type PlanClient } from './client';
 import type { Config } from './config';
 import { startReview, type Decision, type Outcome } from './review';
 import {
-  addToOutbox,
   deleteSession,
   isPaused,
   listShots,
+  markSwept,
   openSession,
-  readOutbox,
-  removeFromOutbox,
   saveSession,
   shotsDir,
   type Attach,
   type Session,
+  uploadKey,
 } from './store';
 import type { AwReader } from './sync';
 import {
@@ -291,33 +290,15 @@ function blockMs(b: Block): number {
 }
 
 // The docket covers the session's active time, sent or rejected, so outbox blocks keep only
-// their parts outside it; otherwise approving both would count that time twice. A cut part
-// is keyed by its own start, as any block is.
-// Safe to run again: the parts it keeps lie outside the window, and they are stored before
-// the originals are removed, a part that kept its block's start replacing it in place.
-async function trimOutbox(device: string, window: Interval[]): Promise<void> {
-  const overlapping: Block[] = [];
-  const pieces: Block[] = [];
-  for (const block of await readOutbox()) {
-    const span = { start: Date.parse(block.startedAt), end: Date.parse(block.endedAt) };
-    if (intersectLength([span], window) === 0) continue;
-    overlapping.push(block);
-    let parts = [span];
-    for (const cut of window) {
-      parts = parts.flatMap((p) =>
-        [
-          { start: p.start, end: Math.min(p.end, cut.start) },
-          { start: Math.max(p.start, cut.end), end: p.end },
-        ].filter((q) => q.end > q.start),
-      );
-    }
-    const piece = { app: block.app, title: block.title, domain: block.domain };
-    for (const part of dropShort(parts.map((q) => ({ ...piece, ...q })))) {
-      pieces.push(blockOf(device, part, block.source, block.detail));
-    }
-  }
-  await addToOutbox(pieces);
-  await removeFromOutbox(overlapping);
+// their parts outside it; otherwise approving both would count that time twice.
+function sweepWindow(window: Interval[], now: Date): Promise<void> {
+  return markSwept(
+    window.flatMap((w) => [
+      { source: 'activity' as const, ...w },
+      { source: 'call' as const, ...w },
+    ]),
+    now.getTime(),
+  );
 }
 
 export interface DocketText {
@@ -336,21 +317,18 @@ export function docketMarkdown(docket: Docket, t: DocketText): string {
     '',
     `- Who: ${inert(t.who)} (device ${inert(t.device)})`,
     ...(s.agent ? [`- Agent: ${inert(s.agent)}`] : []),
-    `- Session: ${utc(s.startedAt)} – ${utc(docket.endedAt)}`,
+    `- Session: ${utc(s.startedAt)} to ${utc(docket.endedAt)}`,
     `- Active: ${duration(docket.activeMs)} (idle ${duration(docket.idleMs)})`,
     '',
     '### Timeline',
     '',
   ];
   if (t.blocks.length) {
-    lines.push(
-      '| Start | End | Length | App | Site | Window |',
-      '| --- | --- | --- | --- | --- | --- |',
-    );
+    lines.push('| Start | End | Length | App | Site |', '| --- | --- | --- | --- | --- |');
     for (const b of t.blocks) {
       lines.push(
         `| ${b.startedAt.slice(11, 16)} | ${b.endedAt.slice(11, 16)} | ${duration(blockMs(b))} | ` +
-          `${inert(b.app)} | ${inert(b.domain ?? '')} | ${inert(b.title)} |`,
+          `${inert(b.app)} | ${inert(b.domain ?? '')} |`,
       );
     }
   } else {
@@ -544,20 +522,24 @@ export async function finishSession(
   }
   if (!attach.blocksSent) {
     if (attach.blocks.length) {
-      await deps.client.uploadBlocks(
-        config.device,
-        attach.blocks.map((b) => ({
+      // Window titles stay on this computer, as in the sweep.
+      const blocks = [];
+      for (const b of attach.blocks) {
+        blocks.push({
           ...b,
-          detail: { ...b.detail, via: 'session' },
+          sourceKey: await uploadKey(b.sourceKey),
+          title: '',
+          detail: { via: 'session' },
           issueId: session.issueId,
-        })),
-      );
+        });
+      }
+      await deps.client.uploadBlocks(config.device, blocks);
       deps.log(`sent ${attach.blocks.length} time blocks against ${session.identifier}`);
     }
     await step(() => (attach.blocksSent = true));
   }
   if (!attach.outboxTrimmed) {
-    await trimOutbox(config.device, activeWindow(session, new Date(attach.endedAt)));
+    await sweepWindow(activeWindow(session, new Date(attach.endedAt)), deps.now());
     await step(() => (attach.outboxTrimmed = true));
   }
 

@@ -43,6 +43,8 @@ export const UploadResponse = t.Object({
   inserted: t.Number(),
   updated: t.Number(),
   skipped: t.Number(),
+  // The keys of blocks sent with a ticket the caller cannot edit.
+  refused: t.Array(t.String()),
 });
 
 export const agentTicketBody = t.Object({

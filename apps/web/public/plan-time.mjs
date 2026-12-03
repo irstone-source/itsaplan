@@ -436,7 +436,7 @@ class PlanClient {
     await this.send('POST', '/time/agent/heartbeat', 'heartbeat', beat);
   }
   async uploadBlocks(device, blocks) {
-    const total = { inserted: 0, updated: 0, skipped: 0 };
+    const total = { inserted: 0, updated: 0, skipped: 0, refused: [] };
     for (let i = 0; i < blocks.length; i += CHUNK_SIZE) {
       const chunk = blocks.slice(i, i + CHUNK_SIZE);
       const result = await this.send('POST', '/time/agent/blocks', `${chunk.length} time blocks`, {
@@ -446,6 +446,7 @@ class PlanClient {
       total.inserted += result.inserted ?? 0;
       total.updated += result.updated ?? 0;
       total.skipped += result.skipped ?? 0;
+      total.refused.push(...(result.refused ?? []));
     }
     return total;
   }
@@ -642,7 +643,7 @@ function askHidden(question) {
 }
 
 // src/session.ts
-import { randomBytes as randomBytes2 } from 'node:crypto';
+import { randomBytes as randomBytes3 } from 'node:crypto';
 import { readFile as readFile6, rm as rm2 } from 'node:fs/promises';
 import { join as join6 } from 'node:path';
 
@@ -704,7 +705,7 @@ button{font:inherit;padding:8px 18px;margin-right:8px;cursor:pointer}
 <h1>${esc(input.heading)}</h1>
 <p>Untick anything you do not want to send. Unticked items are deleted from this computer and never sent.</p>
 <h2>Time blocks</h2>
-${rows ? `<table><tr><th></th><th>When (UTC)</th><th>Length</th><th>App</th><th>Site</th><th>Window</th></tr>${rows}</table>` : '<p>No time blocks.</p>'}
+${rows ? `<table><tr><th></th><th>When (UTC)</th><th>Length</th><th>App</th><th>Site</th><th>Window (stays on this computer)</th></tr>${rows}</table>` : '<p>No time blocks.</p>'}
 ${
   docket
     ? `<h2>Screenshots</h2><p class="note">A screenshot shows everything on the screen at that moment, including windows that were not in front and notifications. Untick a screenshot to keep it off the ticket; it is then deleted from this computer.</p>${shots ? `<div class="shots">${shots}</div>` : '<p>No screenshots.</p>'}
@@ -730,12 +731,12 @@ function update() {
   for (const s of DATA.shots) if (shots.includes(s.name)) items.push(s.name + ': ' + s.bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
   if (DATA.docket) {
     const bytes = DATA.docket.baseBytes + new TextEncoder().encode(evidence()).length;
-    items.push(DATA.docket.filename + ': about  + bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
+    items.push(DATA.docket.filename + ': about ' + bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
     const id = DATA.docket.identifier;
     items.push('a stamped docket on ' + id + (outcome() === 'blocked' ? '; ' + id + ' stays open' : ' (sent to a lead for review)'));
   }
   const blocks = ticked('block').length;
-  items.push(blocks + ' time block' + (blocks === 1 ? '' : 's') + (DATA.docket ? ', logged against ' + DATA.docket.identifier : ''));
+  items.push(blocks + ' time block' + (blocks === 1 ? '' : 's') + (DATA.docket ? ', logged against ' + DATA.docket.identifier : '') + ': start, end, app and site, no window title');
   document.getElementById('uploads').innerHTML = '';
   for (const text of items) { const li = document.createElement('li'); li.textContent = text; document.getElementById('uploads').append(li); }
 }
@@ -874,6 +875,7 @@ function startReview(input) {
 }
 
 // src/store.ts
+import { createHash as createHash2, createHmac, randomBytes as randomBytes2 } from 'node:crypto';
 import {
   mkdir as mkdir5,
   readdir,
@@ -884,125 +886,6 @@ import {
 } from 'node:fs/promises';
 import { homedir as homedir3 } from 'node:os';
 import { join as join5 } from 'node:path';
-function dataDir() {
-  const home = process.env.PLAN_TIME_HOME;
-  return home ? join5(home, 'data') : join5(homedir3(), '.local', 'share', 'plan-time');
-}
-async function ensureDir(path) {
-  await mkdir5(path, { recursive: true, mode: 448 });
-  return path;
-}
-async function readJson(path) {
-  try {
-    return JSON.parse(await readFile5(path, 'utf8'));
-  } catch (err) {
-    if (err.code === 'ENOENT') return null;
-    throw err;
-  }
-}
-async function writeJson(path, value) {
-  await writeFile4(
-    path,
-    `${JSON.stringify(value, null, 2)}
-`,
-    { mode: 384 },
-  );
-}
-async function listDir(path) {
-  try {
-    return (await readdir(path)).sort();
-  } catch (err) {
-    if (err.code === 'ENOENT') return [];
-    throw err;
-  }
-}
-function outboxDir() {
-  return join5(dataDir(), 'outbox');
-}
-async function addToOutbox(blocks) {
-  const byDay = new Map();
-  for (const block of blocks) {
-    const day = block.startedAt.slice(0, 10);
-    byDay.set(day, [...(byDay.get(day) ?? []), block]);
-  }
-  const dir = await ensureDir(outboxDir());
-  for (const [day, added] of byDay) {
-    const path = join5(dir, `${day}.json`);
-    const merged = new Map(((await readJson(path)) ?? []).map((b) => [b.sourceKey, b]));
-    for (const block of added) merged.set(block.sourceKey, block);
-    await writeJson(
-      path,
-      [...merged.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
-    );
-  }
-  return blocks.length;
-}
-async function readOutbox() {
-  const out = [];
-  for (const name of await listDir(outboxDir())) {
-    if (name.endsWith('.json')) out.push(...((await readJson(join5(outboxDir(), name))) ?? []));
-  }
-  return out;
-}
-async function removeFromOutbox(blocks) {
-  const gone = new Map(blocks.map((b) => [b.sourceKey, b.endedAt]));
-  for (const name of await listDir(outboxDir())) {
-    if (!name.endsWith('.json')) continue;
-    const path = join5(outboxDir(), name);
-    const kept = ((await readJson(path)) ?? []).filter((b) => gone.get(b.sourceKey) !== b.endedAt);
-    if (kept.length === 0) await rm(path, { force: true });
-    else await writeJson(path, kept);
-  }
-}
-function sweepPath() {
-  return join5(dataDir(), 'sweep.json');
-}
-function readSweep() {
-  return readJson(sweepPath());
-}
-async function saveSweep(sweep) {
-  await ensureDir(dataDir());
-  await writeJson(sweepPath(), sweep);
-}
-async function deleteSweep() {
-  await rm(sweepPath(), { force: true });
-}
-function sessionsDir() {
-  return join5(dataDir(), 'sessions');
-}
-function sessionDir(id) {
-  return join5(sessionsDir(), id);
-}
-function shotsDir(id) {
-  return join5(sessionDir(id), 'shots');
-}
-function isPaused(session) {
-  return session.pauses.some((p) => p.to === null);
-}
-async function openSession() {
-  for (const id of await listDir(sessionsDir())) {
-    const session = await readJson(join5(sessionDir(id), 'session.json'));
-    if (session) return session;
-  }
-  return null;
-}
-async function saveSession(session) {
-  await ensureDir(shotsDir(session.id));
-  await writeJson(join5(sessionDir(session.id), 'session.json'), session);
-}
-async function deleteSession(id) {
-  await rm(sessionDir(id), { recursive: true, force: true });
-}
-async function listShots(id) {
-  const shots = [];
-  for (const name of await listDir(shotsDir(id))) {
-    if (!name.endsWith('.png')) continue;
-    const path = join5(shotsDir(id), name);
-    const info = await stat(path);
-    shots.push({ name, path, bytes: info.size });
-  }
-  return shots;
-}
 
 // src/transform.ts
 import { createHash } from 'node:crypto';
@@ -1176,6 +1059,219 @@ function buildBlocks(input) {
   return pieces.map((piece) => blockOf(input.device, piece));
 }
 
+// src/store.ts
+function dataDir() {
+  const home = process.env.PLAN_TIME_HOME;
+  return home ? join5(home, 'data') : join5(homedir3(), '.local', 'share', 'plan-time');
+}
+async function ensureDir(path) {
+  await mkdir5(path, { recursive: true, mode: 448 });
+  return path;
+}
+async function readJson(path) {
+  try {
+    return JSON.parse(await readFile5(path, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+async function writeJson(path, value) {
+  await writeFile4(
+    path,
+    `${JSON.stringify(value, null, 2)}
+`,
+    { mode: 384 },
+  );
+}
+async function listDir(path) {
+  try {
+    return (await readdir(path)).sort();
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+function outboxDir() {
+  return join5(dataDir(), 'outbox');
+}
+var SWEPT_KEEP_MS = 9 * 24 * 60 * 60000;
+function sweptPath() {
+  return join5(dataDir(), 'swept.json');
+}
+async function readSwept() {
+  return (await readJson(sweptPath())) ?? {};
+}
+function iso(ms) {
+  return new Date(ms).toISOString();
+}
+function unswept(block, swept) {
+  const start = Date.parse(block.startedAt);
+  const end = Date.parse(block.endedAt);
+  let parts = [{ start, end }];
+  for (const cut of swept[block.source] ?? []) {
+    parts = parts.flatMap((p) =>
+      [
+        { start: p.start, end: Math.min(p.end, cut.start) },
+        { start: Math.max(p.start, cut.end), end: p.end },
+      ].filter((q) => q.end > q.start),
+    );
+  }
+  if (parts.length === 1 && parts[0].start === start && parts[0].end === end) return [block];
+  return parts
+    .filter((p) => p.end - p.start >= MIN_BLOCK_MS)
+    .map((p) => ({
+      ...block,
+      sourceKey:
+        p.start === start
+          ? block.sourceKey
+          : createHash2('sha256')
+              .update(`${block.sourceKey}|${iso(p.start)}`)
+              .digest('hex'),
+      startedAt: iso(p.start),
+      endedAt: iso(p.end),
+    }));
+}
+async function writeOutbox(blocks, merge) {
+  const byDay = new Map();
+  for (const block of blocks) {
+    const day = block.startedAt.slice(0, 10);
+    byDay.set(day, [...(byDay.get(day) ?? []), block]);
+  }
+  const dir = await ensureDir(outboxDir());
+  for (const [day, added] of byDay) {
+    const path = join5(dir, `${day}.json`);
+    const merged = new Map(
+      (merge ? ((await readJson(path)) ?? []) : []).map((b) => [b.sourceKey, b]),
+    );
+    for (const block of added) merged.set(block.sourceKey, block);
+    await writeJson(
+      path,
+      [...merged.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
+    );
+  }
+}
+async function addToOutbox(blocks) {
+  const swept = await readSwept();
+  await writeOutbox(
+    blocks.flatMap((b) => unswept(b, swept)),
+    true,
+  );
+  return blocks.length;
+}
+async function readOutbox() {
+  const out = [];
+  for (const name of await listDir(outboxDir())) {
+    if (name.endsWith('.json')) out.push(...((await readJson(join5(outboxDir(), name))) ?? []));
+  }
+  return out;
+}
+function spansOf(blocks) {
+  return blocks.map((b) => ({
+    source: b.source,
+    start: Date.parse(b.startedAt),
+    end: Date.parse(b.endedAt),
+  }));
+}
+async function markSwept(spans, now = Date.now()) {
+  const swept = await readSwept();
+  for (const span of spans) {
+    swept[span.source] = [...(swept[span.source] ?? []), { start: span.start, end: span.end }];
+  }
+  const kept = {};
+  for (const source of Object.keys(swept)) {
+    const merged = [];
+    for (const span of [...swept[source]].sort((a, b) => a.start - b.start)) {
+      const last = merged[merged.length - 1];
+      if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
+      else merged.push({ ...span });
+    }
+    swept[source] = merged;
+    kept[source] = merged.filter((s) => s.end > now - SWEPT_KEEP_MS);
+  }
+  const waiting = await readOutbox();
+  await rm(outboxDir(), { recursive: true, force: true });
+  await writeOutbox(
+    waiting.flatMap((b) => unswept(b, swept)),
+    false,
+  );
+  await ensureDir(dataDir());
+  await writeJson(sweptPath(), kept);
+}
+async function uploadKey(sourceKey) {
+  return createHmac('sha256', await deviceSecret())
+    .update(sourceKey)
+    .digest('hex');
+}
+async function deviceSecret() {
+  const path = join5(dataDir(), 'secret');
+  try {
+    return (await readFile5(path, 'utf8')).trim();
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  await ensureDir(dataDir());
+  const secret = randomBytes2(32).toString('hex');
+  await writeFile4(
+    path,
+    `${secret}
+`,
+    { mode: 384, flag: 'wx' },
+  ).catch((err) => {
+    if (err.code !== 'EEXIST') throw err;
+  });
+  return (await readFile5(path, 'utf8')).trim();
+}
+function sweepPath() {
+  return join5(dataDir(), 'sweep.json');
+}
+function readSweep() {
+  return readJson(sweepPath());
+}
+async function saveSweep(sweep) {
+  await ensureDir(dataDir());
+  await writeJson(sweepPath(), sweep);
+}
+async function deleteSweep() {
+  await rm(sweepPath(), { force: true });
+}
+function sessionsDir() {
+  return join5(dataDir(), 'sessions');
+}
+function sessionDir(id) {
+  return join5(sessionsDir(), id);
+}
+function shotsDir(id) {
+  return join5(sessionDir(id), 'shots');
+}
+function isPaused(session) {
+  return session.pauses.some((p) => p.to === null);
+}
+async function openSession() {
+  for (const id of await listDir(sessionsDir())) {
+    const session = await readJson(join5(sessionDir(id), 'session.json'));
+    if (session) return session;
+  }
+  return null;
+}
+async function saveSession(session) {
+  await ensureDir(shotsDir(session.id));
+  await writeJson(join5(sessionDir(session.id), 'session.json'), session);
+}
+async function deleteSession(id) {
+  await rm(sessionDir(id), { recursive: true, force: true });
+}
+async function listShots(id) {
+  const shots = [];
+  for (const name of await listDir(shotsDir(id))) {
+    if (!name.endsWith('.png')) continue;
+    const path = join5(shotsDir(id), name);
+    const info = await stat(path);
+    shots.push({ name, path, bytes: info.size });
+  }
+  return shots;
+}
+
 // src/session.ts
 var SHOT_INTERVAL_MS = 5 * 60000;
 var FRONT_LOOKBACK_MS = 2 * 60000;
@@ -1273,7 +1369,7 @@ async function startSession(deps, identifier, agent) {
   }
   const now = deps.now();
   const session = {
-    id: `${issue.identifier}-${now.getTime()}-${randomBytes2(6).toString('hex')}`,
+    id: `${issue.identifier}-${now.getTime()}-${randomBytes3(6).toString('hex')}`,
     identifier: issue.identifier,
     issueId: issue.id,
     projectId: issue.projectId,
@@ -1334,8 +1430,8 @@ async function buildDocket(aw, config, session, end) {
     idleMs: Math.max(0, total - activeMs),
   };
 }
-function utc(iso) {
-  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+function utc(iso2) {
+  return `${iso2.slice(0, 10)} ${iso2.slice(11, 16)} UTC`;
 }
 function duration(ms) {
   const m = Math.round(ms / 60000);
@@ -1352,29 +1448,14 @@ function inert(value) {
 function blockMs(b) {
   return Date.parse(b.endedAt) - Date.parse(b.startedAt);
 }
-async function trimOutbox(device, window) {
-  const overlapping = [];
-  const pieces = [];
-  for (const block of await readOutbox()) {
-    const span = { start: Date.parse(block.startedAt), end: Date.parse(block.endedAt) };
-    if (intersectLength([span], window) === 0) continue;
-    overlapping.push(block);
-    let parts = [span];
-    for (const cut of window) {
-      parts = parts.flatMap((p) =>
-        [
-          { start: p.start, end: Math.min(p.end, cut.start) },
-          { start: Math.max(p.start, cut.end), end: p.end },
-        ].filter((q) => q.end > q.start),
-      );
-    }
-    const piece = { app: block.app, title: block.title, domain: block.domain };
-    for (const part of dropShort(parts.map((q) => ({ ...piece, ...q })))) {
-      pieces.push(blockOf(device, part, block.source, block.detail));
-    }
-  }
-  await addToOutbox(pieces);
-  await removeFromOutbox(overlapping);
+function sweepWindow(window, now) {
+  return markSwept(
+    window.flatMap((w) => [
+      { source: 'activity', ...w },
+      { source: 'call', ...w },
+    ]),
+    now.getTime(),
+  );
 }
 function docketMarkdown(docket, t) {
   const s = docket.session;
@@ -1383,21 +1464,18 @@ function docketMarkdown(docket, t) {
     '',
     `- Who: ${inert(t.who)} (device ${inert(t.device)})`,
     ...(s.agent ? [`- Agent: ${inert(s.agent)}`] : []),
-    `- Session: ${utc(s.startedAt)} – ${utc(docket.endedAt)}`,
+    `- Session: ${utc(s.startedAt)} to ${utc(docket.endedAt)}`,
     `- Active: ${duration(docket.activeMs)} (idle ${duration(docket.idleMs)})`,
     '',
     '### Timeline',
     '',
   ];
   if (t.blocks.length) {
-    lines.push(
-      '| Start | End | Length | App | Site | Window |',
-      '| --- | --- | --- | --- | --- | --- |',
-    );
+    lines.push('| Start | End | Length | App | Site |', '| --- | --- | --- | --- | --- |');
     for (const b of t.blocks) {
       lines.push(
         `| ${b.startedAt.slice(11, 16)} | ${b.endedAt.slice(11, 16)} | ${duration(blockMs(b))} | ` +
-          `${inert(b.app)} | ${inert(b.domain ?? '')} | ${inert(b.title)} |`,
+          `${inert(b.app)} | ${inert(b.domain ?? '')} |`,
       );
     }
   } else {
@@ -1569,20 +1647,23 @@ async function finishSession(deps, config, identifier, options) {
   }
   if (!attach.blocksSent) {
     if (attach.blocks.length) {
-      await deps.client.uploadBlocks(
-        config.device,
-        attach.blocks.map((b) => ({
+      const blocks = [];
+      for (const b of attach.blocks) {
+        blocks.push({
           ...b,
-          detail: { ...b.detail, via: 'session' },
+          sourceKey: await uploadKey(b.sourceKey),
+          title: '',
+          detail: { via: 'session' },
           issueId: session.issueId,
-        })),
-      );
+        });
+      }
+      await deps.client.uploadBlocks(config.device, blocks);
       deps.log(`sent ${attach.blocks.length} time blocks against ${session.identifier}`);
     }
     await step(() => (attach.blocksSent = true));
   }
   if (!attach.outboxTrimmed) {
-    await trimOutbox(config.device, activeWindow(session, new Date(attach.endedAt)));
+    await sweepWindow(activeWindow(session, new Date(attach.endedAt)), deps.now());
     await step(() => (attach.outboxTrimmed = true));
   }
   if (attach.outcome === 'blocked') {
@@ -1607,7 +1688,411 @@ async function pauseSession(paused, now) {
 }
 
 // src/sweep.ts
-import { randomBytes as randomBytes3 } from 'node:crypto';
+import { randomBytes as randomBytes4 } from 'node:crypto';
+var PILES = ['ticket', 'new', 'internal', 'personal', 'unclear'];
+var DAY_SECONDS = 86400;
+var TOTALS_MAX_AGE_DAYS = 7;
+var MAX_TITLE = 300;
+var TICKET_REF = /\b([A-Z][A-Z0-9]{1,9})-(\d+)\b/g;
+var LONDON = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/London',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+function londonDay(at) {
+  return LONDON.format(typeof at === 'string' ? new Date(at) : at);
+}
+function oldestDay(day) {
+  return addDays(day, -TOTALS_MAX_AGE_DAYS);
+}
+function addDays(day, days) {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+function seconds(block) {
+  return Math.max(0, Math.round((Date.parse(block.endedAt) - Date.parse(block.startedAt)) / 1000));
+}
+function groupRows(blocks) {
+  const groups = new Map();
+  const sorted = [...blocks].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  for (const block of sorted) {
+    const day = londonDay(block.startedAt);
+    const key = JSON.stringify([day, block.app, block.domain]);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        id: `r${groups.size}`,
+        day,
+        app: block.app,
+        domain: block.domain,
+        blocks: [],
+        ref: null,
+      };
+      groups.set(key, group);
+    }
+    group.blocks.push(block);
+    if (!group.ref) {
+      const match = [...block.title.matchAll(TICKET_REF)][0];
+      if (match) group.ref = `${match[1]}-${match[2]}`;
+    }
+  }
+  return [...groups.values()].sort(
+    (a, b) => a.day.localeCompare(b.day) || a.app.localeCompare(b.app),
+  );
+}
+var LONDON_TIME = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+function hhmm2(iso2) {
+  return LONDON_TIME.format(new Date(iso2));
+}
+function dayLabel(day) {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  })
+    .format(new Date(`${day}T12:00:00Z`))
+    .replace(',', '');
+}
+function length(totalSeconds) {
+  const m = Math.round(totalSeconds / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
+}
+function page2(groups, tickets, projects, device, oldest) {
+  const rows = groups
+    .map((g) => {
+      const total = g.blocks.reduce((sum, b) => sum + seconds(b), 0);
+      const blocks = g.blocks
+        .map(
+          (b) =>
+            `<tr><td class="when">${hhmm2(b.startedAt)} to ${hhmm2(b.endedAt)}</td><td>${length(seconds(b))}</td><td>${esc(b.title)}</td></tr>`,
+        )
+        .join('');
+      return `<section class="row" data-id="${g.id}">
+<div class="head"><span class="day">${esc(dayLabel(g.day))}</span> <strong>${esc(g.app)}</strong>${g.domain ? ` <span class="site">${esc(g.domain)}</span>` : ''} <span class="len">${length(total)}</span></div>
+<div class="pick"><select class="pile" aria-label="Pile"><option value="">Choose a pile</option><option value="ticket">Client work: existing ticket</option><option value="new">Client work: new ticket</option><option value="internal">Internal or admin</option><option value="personal">Personal or break</option><option value="unclear">Unclear</option></select>
+<span class="for-ticket" hidden><input class="ticket" list="tickets" placeholder="CON-12" size="12" aria-label="Ticket"></span>
+<span class="for-new" hidden><select class="project" aria-label="Project"><option value="">Project</option>${projects.map((p) => `<option value="${esc(p.ref)}">${esc(p.key)} ${esc(p.name)}</option>`).join('')}</select> <input class="title" maxlength="${MAX_TITLE}" placeholder="Ticket title" size="32" aria-label="Ticket title"></span></div>
+<details><summary>${g.blocks.length} block${g.blocks.length === 1 ? '' : 's'} (window titles stay on this computer)</summary><table>${blocks}</table></details>
+</section>`;
+    })
+    .join('');
+  const data = JSON.stringify({
+    rows: groups.map((g) => ({
+      id: g.id,
+      day: g.day,
+      label: dayLabel(g.day),
+      ref: g.ref,
+      count: g.blocks.length,
+      seconds: g.blocks.reduce((sum, b) => sum + seconds(b), 0),
+    })),
+    tickets: tickets.map((t) => t.identifier),
+    oldest,
+    oldestLabel: dayLabel(oldest),
+  }).replace(/</g, '\\u003c');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>plan-time sweep</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:860px;padding:16px;color:#1b1b1b;background:#fff}
+h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:24px 0 8px}
+.banner{background:#e7f6ec;border:1px solid #86c99b;padding:10px 14px;border-radius:6px;font-weight:600}
+.rules{padding-left:20px;margin:8px 0}
+.row{border-bottom:1px solid #ddd;padding:10px 0}.head{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.day{color:#555;min-width:84px}.site{color:#555}.len{margin-left:auto;font-variant-numeric:tabular-nums}
+.pick{margin:8px 0;display:flex;flex-wrap:wrap;gap:8px}.pick input,.pick select{max-width:100%}
+details{color:#555}table{border-collapse:collapse;width:100%}td{border-bottom:1px solid #eee;padding:2px 6px;vertical-align:top;overflow-wrap:anywhere}
+.when{white-space:nowrap}
+.uploads{background:#f6f6f6;border:1px solid #ddd;padding:10px 14px;border-radius:6px}
+.note{color:#8a4b00}input,select{font:inherit;padding:4px 6px}
+button{font:inherit;padding:8px 18px;margin:0 8px 8px 0;cursor:pointer}
+</style></head><body>
+<p class="banner">Nothing on this page has been sent yet.</p>
+<h1>Your time on ${esc(device)}</h1>
+<p>Put each row in a pile, then press Send.</p>
+<ul class="rules"><li>Client work: logged on the ticket with start, end, app and site. No window title.</li><li>Internal and unclear: one total per day.</li><li>Personal: deleted from this computer, never sent.</li></ul>
+<datalist id="tickets">${tickets.map((t) => `<option value="${esc(t.identifier)}">${esc(t.identifier)} ${esc(t.title)}</option>`).join('')}</datalist>
+<p><button id="rest">Set the rest to Internal</button></p>
+${rows}
+<h2>What Send will upload</h2>
+<div class="uploads"><ul id="uploads"></ul></div>
+<p class="note" id="need"></p>
+<p><button id="go" disabled>Send</button><button id="cancel">Cancel</button></p>
+<script>
+const DATA = ${data};
+const TOKEN = new URLSearchParams(location.search).get('token');
+const rowEl = (id) => document.querySelector('.row[data-id="' + id + '"]');
+const field = (id, cls) => rowEl(id).querySelector('.' + cls).value.trim();
+const hm = (s) => { const m = Math.round(s / 60); return m >= 60 ? Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm' : m + 'm'; };
+for (const r of DATA.rows) if (r.ref) { rowEl(r.id).querySelector('.pile').value = 'ticket'; rowEl(r.id).querySelector('.ticket').value = r.ref; }
+function choice(r) {
+  const pile = field(r.id, 'pile');
+  if (pile === 'ticket') return { pile, ticket: field(r.id, 'ticket').toUpperCase() };
+  if (pile === 'new') {
+    const select = rowEl(r.id).querySelector('.project');
+    return { pile, project: field(r.id, 'project'), projectName: select.value ? select.selectedOptions[0].text : '', title: field(r.id, 'title') };
+  }
+  return { pile };
+}
+function missing(c) {
+  if (!c.pile) return 'Choose a pile for every row.';
+  if (c.pile === 'ticket' && !/^[A-Z][A-Z0-9]*-\\d+$/.test(c.ticket)) return 'Choose or type a ticket like CON-12 for every client work row.';
+  if (c.pile === 'new' && (!c.project || !c.title)) return 'Choose a project and write a title for every new ticket.';
+  return '';
+}
+function update() {
+  const items = [];
+  const totals = {};
+  const tickets = {};
+  let personal = 0;
+  let need = '';
+  for (const r of DATA.rows) {
+    const el = rowEl(r.id);
+    const c = choice(r);
+    el.querySelector('.for-ticket').hidden = c.pile !== 'ticket';
+    el.querySelector('.for-new').hidden = c.pile !== 'new';
+    need = need || missing(c);
+    if (c.pile === 'personal') personal += r.count;
+    if (c.pile === 'internal' || c.pile === 'unclear') {
+      if (r.day < DATA.oldest) continue;
+      const t = (totals[r.day] = totals[r.day] || { label: r.label, internal: 0, unclear: 0 });
+      t[c.pile] += r.seconds;
+    }
+    if ((c.pile === 'ticket' && c.ticket) || (c.pile === 'new' && c.project && c.title)) {
+      const key = c.pile === 'ticket' ? c.ticket : 'a new ticket in ' + c.projectName + ' called "' + c.title + '", labelled Scope change';
+      tickets[key] = (tickets[key] || 0) + r.count;
+    }
+  }
+  for (const [key, n] of Object.entries(tickets)) {
+    if (key.startsWith('a new ticket')) items.push(key);
+    items.push(n + ' time block' + (n === 1 ? '' : 's') + ' logged against ' + (key.startsWith('a new ticket') ? 'that ticket' : key) + ': start, end, app and site, no window title');
+  }
+  for (const [, t] of Object.entries(totals).sort()) {
+    const parts = [];
+    if (t.internal) parts.push('internal ' + hm(t.internal));
+    if (t.unclear) parts.push('unclear ' + hm(t.unclear));
+    items.push(t.label + ': ' + parts.join(', ') + ' (one total for the day)');
+  }
+  if (personal) items.push(personal + ' personal block' + (personal === 1 ? '' : 's') + ': deleted from this computer, not sent');
+  if (DATA.rows.some((r) => r.day < DATA.oldest)) items.push('Internal and unclear time from before ' + DATA.oldestLabel + ' is too old to send: it is deleted, not sent');
+  const list = document.getElementById('uploads');
+  list.innerHTML = '';
+  for (const text of items) { const li = document.createElement('li'); li.textContent = text; list.append(li); }
+  document.getElementById('need').textContent = need;
+  document.getElementById('go').disabled = !!need;
+}
+document.addEventListener('change', update);
+document.addEventListener('input', update);
+update();
+document.getElementById('rest').onclick = () => {
+  for (const r of DATA.rows) { const s = rowEl(r.id).querySelector('.pile'); if (!s.value) s.value = 'internal'; }
+  update();
+};
+async function post(path, body) {
+  const res = await fetch(path + '?token=' + encodeURIComponent(TOKEN), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.ok) { document.body.innerHTML = '<p class="banner">Done. The terminal shows what was sent. You can close this tab.</p>'; return; }
+  const error = (await res.json().catch(() => ({}))).error;
+  document.getElementById('need').textContent = error || 'Failed: ' + res.status;
+}
+document.getElementById('go').onclick = () => {
+  const rows = {};
+  for (const r of DATA.rows) rows[r.id] = choice(r);
+  post('approve', { rows });
+};
+document.getElementById('cancel').onclick = () => post('cancel', {});
+</script></body></html>`;
+}
+async function approveSweep(groups, body, open, projects, client) {
+  const posted = body.rows && typeof body.rows === 'object' ? body.rows : {};
+  const rows = [];
+  const tickets = [];
+  for (const group of groups) {
+    const choice = posted[group.id];
+    const pile = choice?.pile;
+    if (!choice || !PILES.includes(pile)) return { error: 'Choose a pile for every row.' };
+    const row = { pile, blocks: group.blocks, issueId: null, ticket: null };
+    if (pile === 'ticket') {
+      const typed = typeof choice.ticket === 'string' ? choice.ticket.trim().toUpperCase() : '';
+      const known = open.find((t) => t.identifier.toUpperCase() === typed);
+      if (known) row.issueId = known.id;
+      else {
+        try {
+          parseIdentifier(typed);
+          row.issueId = (await client.issue(typed)).id;
+        } catch {
+          return { error: `Ticket ${typed || '(none)'} was not found.` };
+        }
+      }
+    }
+    if (pile === 'new') {
+      const project = projects.find((p) => p.ref === choice.project);
+      const title =
+        typeof choice.title === 'string' ? choice.title.replace(/\s+/g, ' ').trim() : '';
+      if (!project) return { error: 'Choose a project for every new ticket.' };
+      if (!title || title.length > MAX_TITLE) {
+        return { error: `Write a title of 1 to ${MAX_TITLE} characters for every new ticket.` };
+      }
+      let index = tickets.findIndex((t) => t.projectKey === project.ref && t.title === title);
+      if (index < 0) index = tickets.push({ projectKey: project.ref, title, created: null }) - 1;
+      row.ticket = index;
+    }
+    rows.push(row);
+  }
+  return { rows, tickets, blocksSent: false, totalsSent: false };
+}
+function dayTotals(rows, oldest) {
+  const days = new Map();
+  for (const row of rows) {
+    if (row.pile !== 'internal' && row.pile !== 'unclear') continue;
+    for (const block of row.blocks) {
+      const date = londonDay(block.startedAt);
+      if (date < oldest) continue;
+      const day = days.get(date) ?? { date, internalSeconds: 0, unclearSeconds: 0 };
+      if (row.pile === 'internal') day.internalSeconds += seconds(block);
+      else day.unclearSeconds += seconds(block);
+      days.set(date, day);
+    }
+  }
+  return [...days.values()]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((d) => ({
+      date: d.date,
+      internalSeconds: Math.min(d.internalSeconds, DAY_SECONDS),
+      unclearSeconds: Math.min(d.unclearSeconds, DAY_SECONDS),
+    }));
+}
+async function outgoing(block, issueId, via) {
+  return {
+    ...block,
+    sourceKey: await uploadKey(block.sourceKey),
+    title: '',
+    detail: { via },
+    issueId,
+  };
+}
+async function send(sweep, config, client, log, now) {
+  for (const ticket of sweep.tickets) {
+    if (ticket.created) continue;
+    const made = ticket.requested
+      ? (await client.openTickets()).find(
+          (t) => ticket.projectKey.split('.').pop() === t.projectKey && t.title === ticket.title,
+        )
+      : undefined;
+    if (made) {
+      ticket.created = { id: made.id, identifier: made.identifier };
+    } else {
+      ticket.requested = true;
+      await saveSweep(sweep);
+      const created = await client.createTicket(ticket.projectKey, ticket.title);
+      ticket.created = { id: created.id, identifier: created.identifier };
+      log(`created ${created.identifier} (Scope change): ${ticket.title}`);
+    }
+    await saveSweep(sweep);
+  }
+  const outgoingBlocks = [];
+  const byUploadKey = new Map();
+  for (const row of sweep.rows) {
+    const issueId =
+      row.pile === 'ticket'
+        ? row.issueId
+        : row.pile === 'new' && row.ticket !== null
+          ? sweep.tickets[row.ticket].created.id
+          : null;
+    if (issueId === null) continue;
+    for (const block of row.blocks) {
+      const sent = await outgoing(block, issueId, row.pile === 'new' ? 'sweep-new' : 'sweep');
+      byUploadKey.set(sent.sourceKey, block);
+      outgoingBlocks.push(sent);
+    }
+  }
+  if (!sweep.blocksSent) {
+    if (outgoingBlocks.length) {
+      const result = await client.uploadBlocks(config.device, outgoingBlocks);
+      sweep.refused = result.refused.map((key) => byUploadKey.get(key)?.sourceKey ?? key);
+      const logged = outgoingBlocks.length - result.refused.length;
+      log(`sent ${logged} time block${logged === 1 ? '' : 's'} to tickets`);
+      if (result.refused.length) {
+        log(
+          `${result.refused.length} block${result.refused.length === 1 ? ' was' : 's were'} ` +
+            'not logged: you cannot edit that ticket. They are still waiting; run plan-time ' +
+            'review again to choose another.',
+        );
+      }
+    }
+    sweep.blocksSent = true;
+    await saveSweep(sweep);
+  }
+  if (!sweep.totalsSent) {
+    const days = dayTotals(sweep.rows, oldestDay(sweep.approvedOn ?? londonDay(now)));
+    const sendable = days.filter((d) => d.date >= oldestDay(londonDay(now)));
+    if (sendable.length < days.length) {
+      log(
+        `internal and unclear time for ${days.length - sendable.length} day` +
+          `${days.length - sendable.length === 1 ? ' is' : 's is'} now too old for Plan and ` +
+          'was deleted, not sent',
+      );
+    }
+    if (sendable.length) {
+      await client.dayTotals(config.device, sweep.id, sendable);
+      log(
+        `sent internal and unclear totals for ${sendable.length} ` +
+          `day${sendable.length === 1 ? '' : 's'}`,
+      );
+    }
+    sweep.totalsSent = true;
+    await saveSweep(sweep);
+  }
+  const refused = new Set(sweep.refused ?? []);
+  await markSwept(
+    spansOf(sweep.rows.flatMap((r) => r.blocks).filter((b) => !refused.has(b.sourceKey))),
+    now.getTime(),
+  );
+  const personal = sweep.rows.filter((r) => r.pile === 'personal').flatMap((r) => r.blocks).length;
+  if (personal) log(`deleted ${personal} personal blocks from this computer`);
+  await deleteSweep();
+  return outgoingBlocks.length - refused.size;
+}
+async function reviewOutbox(config, client, options) {
+  const { log } = options;
+  const now = options.now ?? new Date();
+  const unfinished = await readSweep();
+  if (unfinished) {
+    log('finishing the sweep that stopped part way');
+    return send(unfinished, config, client, log, now);
+  }
+  const blocks = await readOutbox();
+  if (blocks.length === 0) {
+    log('nothing waiting for review');
+    return 0;
+  }
+  const groups = groupRows(blocks);
+  const [open, projects] = await Promise.all([client.openTickets(), client.projects()]);
+  const today = londonDay(now);
+  const review = await serveReview({
+    html: () => page2(groups, open, projects, config.device, oldestDay(today)),
+    timeoutMs: options.reviewTimeoutMs,
+    approve: (body) => approveSweep(groups, body, open, projects, client),
+  });
+  log(`sort your time in your browser: ${review.url}`);
+  options.openUrl(review.url);
+  const decision = await review.decision;
+  if ('approved' in decision) {
+    log(`nothing sent (${decision.reason}); the blocks are still waiting`);
+    return 0;
+  }
+  const sweep = {
+    id: randomBytes4(12).toString('hex'),
+    ...decision,
+    approvedOn: today,
+  };
+  await saveSweep(sweep);
+  return send(sweep, config, client, log, now);
+}
 
 // src/calls.ts
 import { access as access2 } from 'node:fs/promises';
@@ -1652,8 +2137,8 @@ var ADDRESS_BOOK_DIR = join7(homedir4(), 'Library/Application Support/AddressBoo
 var FULL_DISK_ACCESS_HINT =
   'Call history is not readable: give your terminal (or node) Full Disk Access in ' +
   'System Settings → Privacy & Security → Full Disk Access.';
-function appleSecondsToMs(seconds) {
-  return APPLE_EPOCH_MS + seconds * 1000;
+function appleSecondsToMs(seconds2) {
+  return APPLE_EPOCH_MS + seconds2 * 1000;
 }
 function msToAppleSeconds(ms) {
   return (ms - APPLE_EPOCH_MS) / 1000;
@@ -1897,343 +2382,6 @@ async function sync(config, apiKey, options) {
   return { awOk, blocks: all.length, queued: all.length };
 }
 
-// src/sweep.ts
-var PILES = ['ticket', 'new', 'internal', 'personal', 'unclear'];
-var DAY_SECONDS = 86400;
-var TOTALS_MAX_AGE_DAYS = 7;
-var MAX_TITLE = 300;
-var TICKET_REF = /\b([A-Z][A-Z0-9]{1,9})-(\d+)\b/g;
-var LONDON = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Europe/London',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-function londonDay(at) {
-  return LONDON.format(typeof at === 'string' ? new Date(at) : at);
-}
-function seconds(block) {
-  return Math.max(0, Math.round((Date.parse(block.endedAt) - Date.parse(block.startedAt)) / 1000));
-}
-function groupRows(blocks) {
-  const groups = new Map();
-  const sorted = [...blocks].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
-  for (const block of sorted) {
-    const day = londonDay(block.startedAt);
-    const key = JSON.stringify([day, block.app, block.domain]);
-    let group = groups.get(key);
-    if (!group) {
-      group = {
-        id: `r${groups.size}`,
-        day,
-        app: block.app,
-        domain: block.domain,
-        blocks: [],
-        ref: null,
-      };
-      groups.set(key, group);
-    }
-    group.blocks.push(block);
-    if (!group.ref) {
-      const match = [...block.title.matchAll(TICKET_REF)][0];
-      if (match) group.ref = `${match[1]}-${match[2]}`;
-    }
-  }
-  return [...groups.values()].sort(
-    (a, b) => a.day.localeCompare(b.day) || a.app.localeCompare(b.app),
-  );
-}
-function hhmm2(iso) {
-  return iso.slice(11, 16);
-}
-function page2(groups, tickets, projects, device, oldest) {
-  const rows = groups
-    .map((g) => {
-      const total = Math.round(g.blocks.reduce((sum, b) => sum + seconds(b), 0) / 60);
-      const blocks = g.blocks
-        .map(
-          (b) =>
-            `<tr><td>${hhmm2(b.startedAt)} to ${hhmm2(b.endedAt)} UTC</td><td>${Math.round(seconds(b) / 60)}m</td><td>${esc(b.title)}</td></tr>`,
-        )
-        .join('');
-      return `<section class="row" data-id="${g.id}">
-<div class="head"><strong>${esc(g.day)}</strong> ${esc(g.app)}${g.domain ? ` (${esc(g.domain)})` : ''} · ${total}m · ${g.blocks.length} block${g.blocks.length === 1 ? '' : 's'}</div>
-<div class="pick"><select class="pile"><option value="">Choose a pile</option><option value="ticket">Client work, existing ticket</option><option value="new">Client work, new ticket</option><option value="internal">Internal / admin</option><option value="personal">Personal / break</option><option value="unclear">Unclear</option></select>
-<span class="for-ticket" hidden><input class="ticket" list="tickets" placeholder="CON-12" size="12"></span>
-<span class="for-new" hidden><select class="project"><option value="">Project</option>${projects.map((p) => `<option value="${esc(p.ref)}">${esc(p.key)} ${esc(p.name)}</option>`).join('')}</select> <input class="title" maxlength="${MAX_TITLE}" placeholder="Ticket title" size="40"></span></div>
-<details><summary>Blocks (window titles stay on this computer)</summary><table>${blocks}</table></details>
-</section>`;
-    })
-    .join('');
-  const data = JSON.stringify({
-    rows: groups.map((g) => ({
-      id: g.id,
-      day: g.day,
-      ref: g.ref,
-      count: g.blocks.length,
-      seconds: g.blocks.reduce((sum, b) => sum + seconds(b), 0),
-    })),
-    tickets: tickets.map((t) => t.identifier),
-    oldest,
-  }).replace(/</g, '\\u003c');
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>plan-time sweep</title>
-<style>
-body{font:14px/1.45 system-ui,sans-serif;margin:0 auto;max-width:1100px;padding:16px;color:#1b1b1b;background:#fff}
-.banner{background:#e7f6ec;border:1px solid #86c99b;padding:10px 14px;border-radius:6px;font-weight:600}
-.row{border-bottom:1px solid #ddd;padding:8px 0}.pick{margin:6px 0;display:flex;flex-wrap:wrap;gap:8px}
-table{border-collapse:collapse;width:100%}td{border-bottom:1px solid #eee;padding:2px 6px;vertical-align:top}
-.uploads{background:#f6f6f6;border:1px solid #ddd;padding:10px 14px;border-radius:6px}
-.note{color:#8a4b00}input,select{font:inherit}
-button{font:inherit;padding:8px 18px;margin-right:8px;cursor:pointer}
-</style></head><body>
-<p class="banner">Nothing has been sent from this computer.</p>
-<h1>Time waiting on ${esc(device)}</h1>
-<p>Put each row in a pile. Window titles are never sent. Internal and unclear time is sent as one total per day. Personal time is deleted from this computer and never sent.</p>
-<datalist id="tickets">${tickets.map((t) => `<option value="${esc(t.identifier)}">${esc(t.identifier)} ${esc(t.title)}</option>`).join('')}</datalist>
-<p><button id="rest">Set the rest to Internal</button></p>
-${rows}
-<h2>What Send will upload</h2>
-<div class="uploads"><ul id="uploads"></ul></div>
-<p class="note" id="need"></p>
-<p><button id="go" disabled>Send</button><button id="cancel">Cancel</button></p>
-<script>
-const DATA = ${data};
-const TOKEN = new URLSearchParams(location.search).get('token');
-const rowEl = (id) => document.querySelector('.row[data-id="' + id + '"]');
-const field = (id, cls) => rowEl(id).querySelector('.' + cls).value.trim();
-const hm = (s) => Math.floor(s / 3600) + ':' + String(Math.round((s % 3600) / 60)).padStart(2, '0');
-for (const r of DATA.rows) if (r.ref) { rowEl(r.id).querySelector('.pile').value = 'ticket'; rowEl(r.id).querySelector('.ticket').value = r.ref; }
-function choice(r) {
-  const pile = field(r.id, 'pile');
-  if (pile === 'ticket') return { pile, ticket: field(r.id, 'ticket').toUpperCase() };
-  if (pile === 'new') return { pile, project: field(r.id, 'project'), title: field(r.id, 'title') };
-  return { pile };
-}
-function missing(c) {
-  if (!c.pile) return 'Choose a pile for every row.';
-  if (c.pile === 'ticket' && !/^[A-Z][A-Z0-9]*-\\d+$/.test(c.ticket)) return 'Choose or type a ticket like CON-12 for every client work row.';
-  if (c.pile === 'new' && (!c.project || !c.title)) return 'Choose a project and write a title for every new ticket.';
-  return '';
-}
-function update() {
-  const items = [];
-  const totals = {};
-  const tickets = {};
-  let personal = 0;
-  let need = '';
-  for (const r of DATA.rows) {
-    const el = rowEl(r.id);
-    const c = choice(r);
-    el.querySelector('.for-ticket').hidden = c.pile !== 'ticket';
-    el.querySelector('.for-new').hidden = c.pile !== 'new';
-    need = need || missing(c);
-    if (c.pile === 'personal') personal += r.count;
-    if (c.pile === 'internal' || c.pile === 'unclear') {
-      if (r.day < DATA.oldest) continue;
-      const t = (totals[r.day] = totals[r.day] || { internal: 0, unclear: 0 });
-      t[c.pile] += r.seconds;
-    }
-    if ((c.pile === 'ticket' && c.ticket) || (c.pile === 'new' && c.project && c.title)) {
-      const key = c.pile === 'ticket' ? c.ticket : 'a new ticket in ' + c.project + ' titled "' + c.title + '" (label Scope change)';
-      tickets[key] = (tickets[key] || 0) + r.count;
-    }
-  }
-  for (const [key, n] of Object.entries(tickets)) {
-    if (key.startsWith('a new ticket')) items.push(key);
-    items.push(n + ' time block' + (n === 1 ? '' : 's') + ' logged against ' + (key.startsWith('a new ticket') ? 'that ticket' : key) + ': start, end, app and site, no window title');
-  }
-  for (const [day, t] of Object.entries(totals).sort()) items.push(day + ': internal ' + hm(t.internal) + ', unclear ' + hm(t.unclear) + ' (one total for the day)');
-  if (personal) items.push(personal + ' personal block' + (personal === 1 ? '' : 's') + ': deleted from this computer, not sent');
-  if (DATA.rows.some((r) => r.day < DATA.oldest)) items.push('Internal and unclear time from before ' + DATA.oldest + ' is deleted, not sent');
-  const list = document.getElementById('uploads');
-  list.innerHTML = '';
-  for (const text of items) { const li = document.createElement('li'); li.textContent = text; list.append(li); }
-  document.getElementById('need').textContent = need;
-  document.getElementById('go').disabled = !!need;
-}
-document.addEventListener('change', update);
-document.addEventListener('input', update);
-update();
-document.getElementById('rest').onclick = () => {
-  for (const r of DATA.rows) { const s = rowEl(r.id).querySelector('.pile'); if (!s.value) s.value = 'internal'; }
-  update();
-};
-async function post(path, body) {
-  const res = await fetch(path + '?token=' + encodeURIComponent(TOKEN), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  if (res.ok) { document.body.innerHTML = '<p class="banner">Done. The terminal shows what was sent. You can close this tab.</p>'; return; }
-  const error = (await res.json().catch(() => ({}))).error;
-  document.getElementById('need').textContent = error || 'Failed: ' + res.status;
-}
-document.getElementById('go').onclick = () => {
-  const rows = {};
-  for (const r of DATA.rows) rows[r.id] = choice(r);
-  post('approve', { rows });
-};
-document.getElementById('cancel').onclick = () => post('cancel', {});
-</script></body></html>`;
-}
-async function approveSweep(groups, body, open, projects, client) {
-  const posted = body.rows && typeof body.rows === 'object' ? body.rows : {};
-  const rows = [];
-  const tickets = [];
-  for (const group of groups) {
-    const choice = posted[group.id];
-    const pile = choice?.pile;
-    if (!choice || !PILES.includes(pile)) return { error: 'Choose a pile for every row.' };
-    const row = { pile, blocks: group.blocks, issueId: null, ticket: null };
-    if (pile === 'ticket') {
-      const typed = typeof choice.ticket === 'string' ? choice.ticket.trim().toUpperCase() : '';
-      const known = open.find((t) => t.identifier.toUpperCase() === typed);
-      if (known) row.issueId = known.id;
-      else {
-        try {
-          parseIdentifier(typed);
-          row.issueId = (await client.issue(typed)).id;
-        } catch {
-          return { error: `Ticket ${typed || '(none)'} was not found.` };
-        }
-      }
-    }
-    if (pile === 'new') {
-      const project = projects.find((p) => p.ref === choice.project);
-      const title =
-        typeof choice.title === 'string' ? choice.title.replace(/\s+/g, ' ').trim() : '';
-      if (!project) return { error: 'Choose a project for every new ticket.' };
-      if (!title || title.length > MAX_TITLE) {
-        return { error: `Write a title of 1 to ${MAX_TITLE} characters for every new ticket.` };
-      }
-      let index = tickets.findIndex((t) => t.projectKey === project.ref && t.title === title);
-      if (index < 0) index = tickets.push({ projectKey: project.ref, title, created: null }) - 1;
-      row.ticket = index;
-    }
-    rows.push(row);
-  }
-  return { rows, tickets, blocksSent: false, totalsSent: false };
-}
-function dayTotals(rows, oldest) {
-  const days = new Map();
-  for (const row of rows) {
-    if (row.pile !== 'internal' && row.pile !== 'unclear') continue;
-    for (const block of row.blocks) {
-      const date = londonDay(block.startedAt);
-      if (date < oldest) continue;
-      const day = days.get(date) ?? { date, internalSeconds: 0, unclearSeconds: 0 };
-      if (row.pile === 'internal') day.internalSeconds += seconds(block);
-      else day.unclearSeconds += seconds(block);
-      days.set(date, day);
-    }
-  }
-  return [...days.values()]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map((d) => ({
-      date: d.date,
-      internalSeconds: Math.min(d.internalSeconds, DAY_SECONDS),
-      unclearSeconds: Math.min(d.unclearSeconds, DAY_SECONDS),
-    }));
-}
-function outgoing(block, issueId, via) {
-  return { ...block, title: '', detail: { via }, issueId };
-}
-async function send(sweep, config, client, log, now) {
-  for (const ticket of sweep.tickets) {
-    if (ticket.created) continue;
-    const created = await client.createTicket(ticket.projectKey, ticket.title);
-    ticket.created = { id: created.id, identifier: created.identifier };
-    await saveSweep(sweep);
-    log(`created ${created.identifier} (Scope change): ${ticket.title}`);
-  }
-  const outgoingBlocks = [];
-  for (const row of sweep.rows) {
-    if (row.pile === 'ticket' && row.issueId !== null) {
-      outgoingBlocks.push(...row.blocks.map((b) => outgoing(b, row.issueId, 'sweep')));
-    }
-    if (row.pile === 'new' && row.ticket !== null) {
-      const id = sweep.tickets[row.ticket].created.id;
-      outgoingBlocks.push(...row.blocks.map((b) => outgoing(b, id, 'sweep-new')));
-    }
-  }
-  if (!sweep.blocksSent) {
-    if (outgoingBlocks.length) {
-      const result = await client.uploadBlocks(config.device, outgoingBlocks);
-      log(
-        `sent ${outgoingBlocks.length} time blocks to tickets: ${result.inserted} new, ` +
-          `${result.updated} updated, ${result.skipped} skipped`,
-      );
-    }
-    sweep.blocksSent = true;
-    await saveSweep(sweep);
-  }
-  if (!sweep.totalsSent) {
-    const oldest = londonDay(new Date(now.getTime() - TOTALS_MAX_AGE_DAYS * DAY_SECONDS * 1000));
-    const days = dayTotals(sweep.rows, oldest);
-    if (days.length) {
-      await client.dayTotals(config.device, sweep.id, days);
-      log(`sent internal and unclear totals for ${days.length} day${days.length === 1 ? '' : 's'}`);
-    }
-    sweep.totalsSent = true;
-    await saveSweep(sweep);
-  }
-  await removeFromOutbox(sweep.rows.flatMap((r) => r.blocks));
-  const personal = sweep.rows.filter((r) => r.pile === 'personal').flatMap((r) => r.blocks).length;
-  if (personal) log(`deleted ${personal} personal blocks from this computer`);
-  await deleteSweep();
-  return outgoingBlocks.length;
-}
-async function reviewOutbox(config, client, options) {
-  const { log } = options;
-  const now = options.now ?? new Date();
-  const unfinished = await readSweep();
-  if (unfinished) {
-    log('finishing the sweep that stopped part way');
-    return send(unfinished, config, client, log, now);
-  }
-  const blocks = await readOutbox();
-  if (blocks.length === 0) {
-    log('nothing waiting for review');
-    return 0;
-  }
-  const groups = groupRows(blocks);
-  const id = randomBytes3(12).toString('hex');
-  let sweep;
-  if (options.yes) {
-    for (const block of blocks) log(describe(block));
-    if (
-      options.confirm &&
-      !(await options.confirm(`Send these ${blocks.length} blocks as Unclear day totals? (y/N)`))
-    ) {
-      log('nothing sent; the blocks are still waiting');
-      return 0;
-    }
-    sweep = {
-      id,
-      rows: groups.map((g) => ({ pile: 'unclear', blocks: g.blocks, issueId: null, ticket: null })),
-      tickets: [],
-      blocksSent: false,
-      totalsSent: false,
-    };
-  } else {
-    const [open, projects] = await Promise.all([client.openTickets(), client.projects()]);
-    const oldest = londonDay(new Date(now.getTime() - TOTALS_MAX_AGE_DAYS * DAY_SECONDS * 1000));
-    const review = await serveReview({
-      html: () => page2(groups, open, projects, config.device, oldest),
-      timeoutMs: options.reviewTimeoutMs,
-      approve: (body) => approveSweep(groups, body, open, projects, client),
-    });
-    log(`sort your time in your browser: ${review.url}`);
-    options.openUrl(review.url);
-    const decision = await review.decision;
-    if ('approved' in decision) {
-      log(`nothing sent (${decision.reason}); the blocks are still waiting`);
-      return 0;
-    }
-    sweep = { id, ...decision };
-  }
-  await saveSweep(sweep);
-  return send(sweep, config, client, log, now);
-}
-
 // src/cli.ts
 var WATCH_INTERVAL_MS = 15 * 60000;
 var USAGE = `plan-time ${VERSION}: records your activity as time blocks and sends to Plan
@@ -2247,10 +2395,9 @@ Usage: plan-time <command> [options]
                             outbox on this computer; nothing is sent
   watch [--calls]           sync every 15 minutes, in the foreground; takes the session's
                             screenshots while a session is open
-  review [--yes]            the end-of-day sweep: open the page that sorts the outbox into
+  review                    the end-of-day sweep: open the page that sorts the outbox into
                             ticket, internal, personal and unclear piles, then send what
-                            each pile sends; --yes lists the blocks here and sends them
-                            all as Unclear day totals
+                            each pile sends
   start <TICKET> [--agent <name>]
                             open a work session on a ticket and take a screenshot every
                             5 minutes, in the foreground
@@ -2267,7 +2414,7 @@ Usage: plan-time <command> [options]
   private remove <apps|domains|titles> <value>
 
 --calls also reads iPhone calls synced to this Mac (needs Full Disk Access).`;
-var FLAGS = new Set(['--calls', '--dry-run', '--keep', '--yes']);
+var FLAGS = new Set(['--calls', '--dry-run', '--keep']);
 var SKIPPED = {
   afk: 'you are away',
   private: 'a private app, title or site is in front',
@@ -2398,15 +2545,10 @@ async function sessionDeps() {
   };
   return { config, deps };
 }
-async function review(flags) {
+async function review() {
   const config = await requireConfig();
   const client = new PlanClient(config.url, await requireApiKey());
-  await reviewOutbox(config, client, {
-    yes: flags.has('--yes'),
-    log,
-    openUrl,
-    confirm: process.stdin.isTTY ? confirm : undefined,
-  });
+  await reviewOutbox(config, client, { log, openUrl });
 }
 async function start(identifier, agent) {
   if (!identifier) throw new Error('usage: plan-time start <TICKET> [--agent <name>]');
@@ -2532,7 +2674,7 @@ async function main(argv) {
       return;
     }
     case 'review':
-      return review(flags);
+      return review();
     case 'start':
       return start(args[0], agent);
     case 'pause':

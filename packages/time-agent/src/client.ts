@@ -21,6 +21,8 @@ export interface UploadResult {
   inserted: number;
   updated: number;
   skipped: number;
+  // The keys of blocks sent with a ticket the person cannot edit.
+  refused: string[];
 }
 
 // A block sent from a docket or a sweep carries the ticket it was worked on.
@@ -216,7 +218,7 @@ export class PlanClient {
   }
 
   async uploadBlocks(device: string, blocks: OutgoingBlock[]): Promise<UploadResult> {
-    const total: UploadResult = { inserted: 0, updated: 0, skipped: 0 };
+    const total: UploadResult = { inserted: 0, updated: 0, skipped: 0, refused: [] };
     for (let i = 0; i < blocks.length; i += CHUNK_SIZE) {
       const chunk = blocks.slice(i, i + CHUNK_SIZE);
       const result = await this.send<UploadResult>(
@@ -228,6 +230,7 @@ export class PlanClient {
       total.inserted += result.inserted ?? 0;
       total.updated += result.updated ?? 0;
       total.skipped += result.skipped ?? 0;
+      total.refused.push(...(result.refused ?? []));
     }
     return total;
   }

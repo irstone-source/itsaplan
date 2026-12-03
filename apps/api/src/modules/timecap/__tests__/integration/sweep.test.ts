@@ -262,7 +262,7 @@ describe('Week breakdown', () => {
         block('new', 15, ticket.id, 'sweep-new'),
       ],
     });
-    expect(upload.data).toEqual({ inserted: 4, updated: 0, skipped: 0 });
+    expect(upload.data).toEqual({ inserted: 4, updated: 0, skipped: 0, refused: [] });
     await god.api.time.agent.blocks.post({
       device: 'mac',
       blocks: [{ ...block('pending', 60, ticket.id, 'sweep'), issueId: undefined }],
@@ -320,6 +320,69 @@ describe('Week breakdown', () => {
       sessionSeconds: 0,
       internalSeconds: 0,
       unplannedPercent: null,
+    });
+  });
+
+  it("shows a project owner only the project's time, and the instance owner all of it", async () => {
+    const { god } = await setup();
+    const con = await scaffold(god.api, 'CON');
+    const ops = await scaffold(god.api, 'OPS');
+    const todo = (c: typeof con) => c.columns.find((x) => x.stateType === 'unstarted')!.id;
+    const ticket = (await con.project.issues.post({ columnId: todo(con), title: 'Ads' })).data!;
+    const other = (await ops.project.issues.post({ columnId: todo(ops), title: 'Ops' })).data!;
+    const owner = await addUser({ name: 'Tim' });
+    await joinProject(god, owner, 'CON', 'owner');
+    const member = await addUser({ name: 'Jo' });
+    await joinProject(god, member, 'CON', 'member');
+    await ops.project.members.post({ userId: member.id, role: 'member' });
+
+    const start = Math.max(Date.now() - 3 * HOUR, londonWeekStart(new Date()).getTime() + MINUTE);
+    const block = (key: string, offset: number, minutes: number, issueId?: number) => ({
+      sourceKey: `${key}-00000000`,
+      source: 'activity' as const,
+      startedAt: new Date(start + offset * MINUTE).toISOString(),
+      endedAt: new Date(start + (offset + minutes) * MINUTE).toISOString(),
+      app: 'Code',
+      title: '',
+      domain: null,
+      issueId,
+      detail: { via: 'sweep' },
+    });
+    const sent = await member.api.time.agent.blocks.post({
+      device: 'mac',
+      blocks: [block('con', 0, 60, ticket.id), block('ops', 60, 30, other.id), block('p', 90, 15)],
+    });
+    expect(sent.data).toMatchObject({ inserted: 3, refused: [] });
+    const date = londonDate(new Date(start));
+    for (const [sweepId, device] of [
+      ['sweep-aaa', 'mac'],
+      ['sweep-bbb', 'pc'],
+    ] as const) {
+      await member.api.time.agent['day-totals'].post({
+        device,
+        sweepId,
+        days: [{ date, internalSeconds: 60_000, unclearSeconds: 10_000 }],
+      });
+    }
+
+    const seen = async (api: Api) =>
+      (await api.projects({ projectKey: 'CON' }).time.team.get()).data!.find(
+        (m) => m.userId === member.id,
+      )!;
+    const byOwner = await seen(owner.api);
+    expect(byOwner).toMatchObject({ confirmedSecondsThisWeek: 3600, pendingSecondsThisWeek: 0 });
+    expect(byOwner.week).toMatchObject({
+      sweptSeconds: 3600,
+      internalSeconds: 0,
+      unclearSeconds: 0,
+    });
+    const byGod = await seen(god.api);
+    expect(byGod).toMatchObject({ confirmedSecondsThisWeek: 5400, pendingSecondsThisWeek: 900 });
+    // Two sweeps of one day add up to 24 hours at most.
+    expect(byGod.week).toMatchObject({
+      sweptSeconds: 5400,
+      internalSeconds: 86_400,
+      unclearSeconds: 0,
     });
   });
 

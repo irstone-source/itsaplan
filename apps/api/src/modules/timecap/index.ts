@@ -247,7 +247,7 @@ export const timecapTeamRoutes = new Elysia({
   .use(guards)
   .get(
     '/projects/:projectKey/time/team',
-    ({ project, query }) => getTeamTime(project.id, query.weekStart),
+    ({ project, user, query }) => getTeamTime(project.id, requireUser(user), query.weekStart),
     {
       query: teamTimeQuery,
       projectOwner: true,
@@ -255,9 +255,10 @@ export const timecapTeamRoutes = new Elysia({
       detail: {
         summary: "List the project members' time capture",
         description:
-          'Each member, their devices, their confirmed and pending seconds this week, and ' +
-          'the week of weekStart (a Monday, default this week) across all their projects: ' +
-          'issue sessions, swept and new work, internal and unclear time.',
+          'Each member, their devices, their confirmed seconds this week and the week of ' +
+          'weekStart (a Monday, default this week): issue sessions, swept and new work in ' +
+          'this project. Pending seconds and internal and unclear time are filled in on an ' +
+          'internal project only. The instance owner sees every project and all of it.',
       },
     },
   )

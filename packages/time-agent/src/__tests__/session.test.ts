@@ -21,6 +21,7 @@ import {
   readOutbox,
   sessionDir,
   type Session,
+  uploadKey,
 } from '../store';
 import { sync, type AwReader } from '../sync';
 import { sourceKeyOf, type AwEvent, type Block } from '../transform';
@@ -224,6 +225,7 @@ describe('work session', () => {
     });
 
     const html = await (await fetch(url)).text();
+    expect(() => new Function(html.split('<script>')[1]!.split('</script>')[0]!)).not.toThrow();
     expect(html).toContain('Nothing has been sent from this computer');
     expect(html).toContain('Attached screenshots can be viewed by anyone who has their link.');
     const keys = [...html.matchAll(/class="block" value="([0-9a-f]+)"/g)].map((m) => m[1]);
@@ -279,8 +281,15 @@ describe('work session', () => {
     expect(comment).toContain('![' + shots[2] + `](/media/attachments/${uuid(2)}/raw)`);
     expect(comment).not.toContain(shots[1]);
     const sent = (after[4].json as { blocks: Array<Block & { issueId: number }> }).blocks;
-    expect(sent.map((b) => b.sourceKey)).toEqual([keys[0], keys[2]]);
+    expect(sent.map((b) => b.sourceKey)).toEqual([
+      await uploadKey(keys[0]),
+      await uploadKey(keys[2]),
+    ]);
     expect(sent.every((b) => b.issueId === 42 && b.detail?.via === 'session')).toBe(true);
+    expect(sent.every((b) => b.title === '')).toBe(true);
+    for (const title of ['session.ts', 'PR \\#12', 'review.ts']) {
+      expect(JSON.stringify(plan.requests)).not.toContain(title);
+    }
     expect(questions).toHaveLength(1);
     expect(logs).toContain('sent for review: D-CON-158-001');
 
@@ -587,6 +596,9 @@ describe('outbox after attach', () => {
     expect(times(outbox)).toEqual([['09:50', '10:00']]);
     expect(outbox[0].sourceKey).toBe(sourceKeyOf('mac', 'Code', 'x', t('09:50').getTime()));
     expect(times(docket)).toEqual([['10:00', '10:20']]);
+    // Read again, the block does not bring the session's time back.
+    await sync(config(), null, { calls: false, dryRun: false, log: () => {}, aw, now: t('10:40') });
+    expect(times(await readOutbox())).toEqual([['09:50', '10:00']]);
   });
 
   it('keeps a paused span inside the session as its own block', async () => {
@@ -597,7 +609,7 @@ describe('outbox after attach', () => {
     await sync(config(), null, { calls: false, dryRun: false, log: () => {}, aw, now: t('10:50') });
     const { outbox, docket } = await attachAll(aw, ['10:20', '10:40']);
     expect(times(outbox)).toEqual([['10:20', '10:40']]);
-    expect(outbox[0].sourceKey).toBe(sourceKeyOf('mac', 'Code', 'x', t('10:20').getTime()));
+    expect(outbox[0].sourceKey).not.toBe(sourceKeyOf('mac', 'Code', 'x', t('10:15').getTime()));
     expect(times(docket)).toEqual([
       ['10:15', '10:20'],
       ['10:40', '10:45'],

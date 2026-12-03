@@ -99,6 +99,7 @@ export interface TimeRuleDto {
 // "Confirm suggested" takes a pending block at this confidence or above.
 export const CONFIDENT = 85;
 const DAY_MS = 86_400_000;
+const DAY_SECONDS = 86_400;
 
 const isGod = (user: AuthUser) => user.role === 'god';
 
@@ -358,11 +359,13 @@ async function rulesFor(userId: string): Promise<RuleRow[]> {
   const reachable = new Map<number, boolean>();
   const kept: RuleRow[] = [];
   for (const row of rows) {
-    const projectId = row.userId === null ? projects.get(row.id) : undefined;
-    if (projectId === undefined) {
+    if (row.userId !== null) {
       kept.push(row);
       continue;
     }
+    // A team rule without a target in a project, such as an ignore rule, reaches no one.
+    const projectId = projects.get(row.id);
+    if (projectId === undefined) continue;
     if (!reachable.has(projectId)) {
       reachable.set(projectId, (await getProjectAccess(projectId, userId)) !== null);
     }
@@ -487,13 +490,13 @@ export interface UploadBlock {
 
 // Upserts by (user, sourceKey). A confirmed or ignored block is never changed; a
 // pending one takes the new facts and a fresh suggestion. A block the agent sends with
-// a ticket is confirmed to it, unless the person cannot edit the ticket (skipped) or
-// its week has closed (left pending, as the person could not confirm it either).
+// a ticket is confirmed to it, unless the person cannot edit the ticket (skipped, and its
+// key listed in `refused`) or its week has closed (left pending, as the person could not confirm it either).
 export async function uploadBlocks(
   user: AuthUser,
   device: string,
   blocks: UploadBlock[],
-): Promise<{ inserted: number; updated: number; skipped: number }> {
+): Promise<{ inserted: number; updated: number; skipped: number; refused: string[] }> {
   const userId = user.id;
   const parsed = blocks.map((b) => {
     const startedAt = new Date(b.startedAt);
@@ -511,7 +514,7 @@ export async function uploadBlocks(
     .update(timeDevice)
     .set({ lastSeenAt: new Date() })
     .where(and(eq(timeDevice.userId, userId), eq(timeDevice.name, device)));
-  const counts = { inserted: 0, updated: 0, skipped: 0 };
+  const counts = { inserted: 0, updated: 0, skipped: 0, refused: [] as string[] };
   if (parsed.length === 0) return counts;
   const from = new Date(Math.min(...parsed.map((b) => b.startedAt.getTime())));
   const to = new Date(Math.max(...parsed.map((b) => b.endedAt.getTime())));
@@ -565,6 +568,7 @@ export async function uploadBlocks(
     const target = b.issueId == null ? null : await allocation(b.issueId);
     if (b.issueId != null && !target) {
       counts.skipped++;
+      counts.refused.push(b.sourceKey);
       continue;
     }
     const facts = {
@@ -983,6 +987,10 @@ export async function promoteRule(
     .from(timeRule)
     .where(and(eq(timeRule.id, ruleId), eq(timeRule.userId, userId)));
   if (!rule) throw new HttpError(404, 'Rule not found');
+  // A team rule applies to the project's members only through its target.
+  if (rule.issueId == null && rule.initiativeId == null) {
+    throw new HttpError(400, 'Only a rule that names a ticket or an initiative can be shared');
+  }
   if (rule.issueId != null) {
     const [row] = await db
       .select({ projectId: issue.projectId })
@@ -1187,12 +1195,35 @@ export function unplannedPercent(w: Omit<WeekBreakdown, 'weekStart' | 'unplanned
   return total === 0 ? null : Math.round((100 * (w.newWorkSeconds + w.unclearSeconds)) / total);
 }
 
-// Each member's week across all their projects. A confirmed block counts by how it reached
-// its ticket (detail.via: a work session or none, a sweep to an existing ticket, a sweep to
-// new work); internal and unclear are the sweeps' day totals.
+// The confirmed blocks whose ticket or initiative is in the project.
+function inProject(projectId: number) {
+  return or(
+    inArray(
+      timeBlock.issueId,
+      db.select({ id: issue.id }).from(issue).where(eq(issue.projectId, projectId)),
+    ),
+    and(
+      isNull(timeBlock.issueId),
+      inArray(
+        timeBlock.initiativeId,
+        db
+          .select({ id: initiative.id })
+          .from(initiative)
+          .where(eq(initiative.projectId, projectId)),
+      ),
+    ),
+  );
+}
+
+// Each member's week: in one project, or across all projects when `projectId` is null. A
+// confirmed block counts by how it reached its ticket (detail.via: a work session or none,
+// a sweep to an existing ticket, a sweep to new work). Internal and unclear are the sweeps'
+// day totals, each day capped at 24 hours across sweeps and devices.
 async function weekBreakdowns(
   ids: string[],
   weekStart: string,
+  projectId: number | null,
+  withDayTotals: boolean,
 ): Promise<Map<string, WeekBreakdown>> {
   const nextMonday = addDays(weekStart, 7);
   const from = londonMidnight(weekStart);
@@ -1211,29 +1242,39 @@ async function weekBreakdowns(
         eq(timeBlock.status, 'confirmed'),
         gte(timeBlock.startedAt, from),
         lt(timeBlock.startedAt, to),
+        projectId === null ? undefined : inProject(projectId),
       ),
     )
     .groupBy(timeBlock.userId, via);
-  const totals = await db
-    .select({
-      userId: timeDayTotal.userId,
-      internal: sql<number>`coalesce(sum(${timeDayTotal.internalSeconds}), 0)::int`,
-      unclear: sql<number>`coalesce(sum(${timeDayTotal.unclearSeconds}), 0)::int`,
-    })
-    .from(timeDayTotal)
-    .where(
-      and(
-        inArray(timeDayTotal.userId, ids),
-        gte(timeDayTotal.date, weekStart),
-        lte(timeDayTotal.date, addDays(weekStart, 6)),
-      ),
-    )
-    .groupBy(timeDayTotal.userId);
+  const dayRows = withDayTotals
+    ? await db
+        .select({
+          userId: timeDayTotal.userId,
+          internal: sql<number>`coalesce(sum(${timeDayTotal.internalSeconds}), 0)::int`,
+          unclear: sql<number>`coalesce(sum(${timeDayTotal.unclearSeconds}), 0)::int`,
+        })
+        .from(timeDayTotal)
+        .where(
+          and(
+            inArray(timeDayTotal.userId, ids),
+            gte(timeDayTotal.date, weekStart),
+            lte(timeDayTotal.date, addDays(weekStart, 6)),
+          ),
+        )
+        .groupBy(timeDayTotal.userId, timeDayTotal.date)
+    : [];
+  const totals = new Map<string, { internal: number; unclear: number }>();
+  for (const row of dayRows) {
+    const internal = Math.min(row.internal, DAY_SECONDS);
+    const unclear = Math.min(row.unclear, DAY_SECONDS - internal);
+    const sum = totals.get(row.userId) ?? { internal: 0, unclear: 0 };
+    totals.set(row.userId, { internal: sum.internal + internal, unclear: sum.unclear + unclear });
+  }
   const out = new Map<string, WeekBreakdown>();
   for (const id of ids) {
     const sum = (kind: string) =>
       blocks.find((b) => b.userId === id && b.via === kind)?.seconds ?? 0;
-    const days = totals.find((r) => r.userId === id);
+    const days = totals.get(id);
     const week = {
       sessionSeconds: blocks
         .filter((b) => b.userId === id && b.via !== 'sweep' && b.via !== 'sweep-new')
@@ -1248,8 +1289,12 @@ async function weekBreakdowns(
   return out;
 }
 
+// What a project owner sees of the members: the time they logged in this project. Day
+// totals and pending time belong to no project, so they are shown on an internal project
+// and to the instance owner only, who also sees each member's whole week.
 export async function getTeamTime(
   projectId: number,
+  viewer: AuthUser,
   weekStart?: string,
 ): Promise<TeamMemberTime[]> {
   const start = weekStartDay(weekStart);
@@ -1257,6 +1302,13 @@ export async function getTeamTime(
   const ids = members.map((m) => m.userId);
   if (ids.length === 0) return [];
   const devices = await listDevices(ids);
+  const [row] = await db
+    .select({ internal: project.internal })
+    .from(project)
+    .where(eq(project.id, projectId));
+  const god = viewer.role === 'god';
+  const personal = god || (row?.internal ?? false);
+  const scope = god ? undefined : inProject(projectId);
   const sums = await db
     .select({
       userId: timeBlock.userId,
@@ -1265,12 +1317,18 @@ export async function getTeamTime(
     })
     .from(timeBlock)
     .where(
-      and(inArray(timeBlock.userId, ids), gte(timeBlock.startedAt, londonWeekStart(new Date()))),
+      and(
+        inArray(timeBlock.userId, ids),
+        gte(timeBlock.startedAt, londonWeekStart(new Date())),
+        personal
+          ? or(eq(timeBlock.status, 'pending'), and(eq(timeBlock.status, 'confirmed'), scope))
+          : and(eq(timeBlock.status, 'confirmed'), scope),
+      ),
     )
     .groupBy(timeBlock.userId, timeBlock.status);
   const seconds = (userId: string, status: string) =>
     sums.find((s) => s.userId === userId && s.status === status)?.seconds ?? 0;
-  const weeks = await weekBreakdowns(ids, start);
+  const weeks = await weekBreakdowns(ids, start, god ? null : projectId, personal);
   return members
     .map((m) => ({
       userId: m.userId,

@@ -90,7 +90,7 @@ button{font:inherit;padding:8px 18px;margin-right:8px;cursor:pointer}
 <h1>${esc(input.heading)}</h1>
 <p>Untick anything you do not want to send. Unticked items are deleted from this computer and never sent.</p>
 <h2>Time blocks</h2>
-${rows ? `<table><tr><th></th><th>When (UTC)</th><th>Length</th><th>App</th><th>Site</th><th>Window</th></tr>${rows}</table>` : '<p>No time blocks.</p>'}
+${rows ? `<table><tr><th></th><th>When (UTC)</th><th>Length</th><th>App</th><th>Site</th><th>Window (stays on this computer)</th></tr>${rows}</table>` : '<p>No time blocks.</p>'}
 ${
   docket
     ? `<h2>Screenshots</h2><p class="note">A screenshot shows everything on the screen at that moment, including windows that were not in front and notifications. Untick a screenshot to keep it off the ticket; it is then deleted from this computer.</p>${shots ? `<div class="shots">${shots}</div>` : '<p>No screenshots.</p>'}
@@ -116,12 +116,12 @@ function update() {
   for (const s of DATA.shots) if (shots.includes(s.name)) items.push(s.name + ': ' + s.bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
   if (DATA.docket) {
     const bytes = DATA.docket.baseBytes + new TextEncoder().encode(evidence()).length;
-    items.push(DATA.docket.filename + ': about  + bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
+    items.push(DATA.docket.filename + ': about ' + bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
     const id = DATA.docket.identifier;
     items.push('a stamped docket on ' + id + (outcome() === 'blocked' ? '; ' + id + ' stays open' : ' (sent to a lead for review)'));
   }
   const blocks = ticked('block').length;
-  items.push(blocks + ' time block' + (blocks === 1 ? '' : 's') + (DATA.docket ? ', logged against ' + DATA.docket.identifier : ''));
+  items.push(blocks + ' time block' + (blocks === 1 ? '' : 's') + (DATA.docket ? ', logged against ' + DATA.docket.identifier : '') + ': start, end, app and site, no window title');
   document.getElementById('uploads').innerHTML = '';
   for (const text of items) { const li = document.createElement('li'); li.textContent = text; document.getElementById('uploads').append(li); }
 }
