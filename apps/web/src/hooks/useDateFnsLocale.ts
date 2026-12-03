@@ -2,7 +2,7 @@
 
 import { useLocale } from 'next-intl';
 import {
-  enUS,
+  enGB,
   uk,
   ru,
   zhCN,
@@ -23,7 +23,7 @@ import {
 // format dates themselves instead of going through next-intl (the calendar's
 // month and weekday names).
 const LOCALES: Record<string, DateFnsLocale> = {
-  en: enUS,
+  en: enGB,
   uk,
   ru,
   'zh-CN': zhCN,
@@ -40,5 +40,5 @@ const LOCALES: Record<string, DateFnsLocale> = {
 };
 
 export function useDateFnsLocale(): DateFnsLocale {
-  return LOCALES[useLocale()] ?? enUS;
+  return LOCALES[useLocale()] ?? enGB;
 }

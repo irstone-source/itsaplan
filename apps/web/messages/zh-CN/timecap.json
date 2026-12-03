@@ -97,7 +97,7 @@
     "steps": {
       "activitywatch": {
         "title": "Install ActivityWatch",
-        "body": "Download ActivityWatch and keep it running. It stores what you do on this computer only; the agent sends only the blocks you approve: app, window title, domain and time.",
+        "body": "Download ActivityWatch and keep it running. It stores what you do on this computer only. The agent sends only what you approve: app, website, start and end. Window titles stay on this computer.",
         "link": "activitywatch.net",
         "check": "The agent reports that ActivityWatch answers."
       },
@@ -119,7 +119,7 @@
       },
       "review": {
         "title": "First review",
-        "body": "End-of-day review: run plan-time review to sort time outside ticket sessions into client work, internal, personal or unclear. Personal time is deleted on your computer; internal and unclear are sent as daily totals only.",
+        "body": "At the end of the day, run plan-time review. A page opens on your computer to sort your time into client work, internal, personal or unclear. Personal time is deleted from your computer. Internal and unclear time is sent as one total per day.",
         "ticket": "Working on one ticket: start records the session, and finish builds its docket for you to review and attach.",
         "check": "Approved blocks have arrived.",
         "open": "Open My time"

@@ -19,8 +19,11 @@ export default function DocketPageHeader({ docket }: { docket: Docket }) {
           <p className="text-xs font-medium tracking-[0.2em] text-muted-foreground uppercase">
             {t('title')}
           </p>
-          <p className="font-mono text-3xl font-semibold tabular-nums" dir="ltr">
-            {docket.number ?? '—'}
+          <p
+            className="font-mono text-xl font-semibold whitespace-nowrap tabular-nums sm:text-3xl"
+            dir="ltr"
+          >
+            {docket.number ?? '-'}
           </p>
         </div>
       </div>

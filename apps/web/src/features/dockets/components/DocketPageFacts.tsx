@@ -25,7 +25,7 @@ export default function DocketPageFacts({ docket }: { docket: Docket }) {
         <span dir="auto">{docket.client?.name ?? t('noClient')}</span>
       </DocketPageFact>
       <DocketPageFact label={docket.kind === 'agent' ? t('agent') : t('person')}>
-        {docket.author?.name ?? '—'}
+        {docket.author?.name ?? '-'}
         {docket.device && (
           <span className="text-muted-foreground"> {t('device', { device: docket.device })}</span>
         )}

@@ -28,6 +28,7 @@ export default function TimePage() {
     <SectionPageView
       title={t('title')}
       description={t('description')}
+      widthClassName="w-full max-w-5xl"
       actions={
         <Input
           type="month"

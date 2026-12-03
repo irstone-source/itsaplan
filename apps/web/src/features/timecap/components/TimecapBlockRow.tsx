@@ -11,7 +11,11 @@ import TimecapBlockActions from './TimecapBlockActions';
 export default function TimecapBlockRow({ block }: { block: TimeBlock }) {
   const t = useTranslations('timecap');
   const allocated = targetLabel(block.issue, block.initiative);
-  const subtitle = [block.domain, block.app, block.device].filter(Boolean).join(' · ');
+  // A block sent from a sweep or a session has no window title; its app or site leads.
+  const heading = block.title || block.domain || block.app;
+  const subtitle = [block.title ? block.domain : null, block.app, block.device]
+    .filter((part) => part && part !== heading)
+    .join(' · ');
 
   return (
     <li
@@ -20,19 +24,19 @@ export default function TimecapBlockRow({ block }: { block: TimeBlock }) {
         block.status === 'ignored' && 'text-muted-foreground',
       )}
     >
-      <span className="w-28 shrink-0 tabular-nums" dir="ltr">
-        {formatTime(block.startedAt)}–{formatTime(block.endedAt)}
+      <span className="w-32 shrink-0 whitespace-nowrap tabular-nums" dir="ltr">
+        {formatTime(block.startedAt)} to {formatTime(block.endedAt)}
       </span>
       <span className="w-14 shrink-0 text-muted-foreground tabular-nums">
         {formatSeconds(block.seconds)}
       </span>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 basis-full sm:flex-1 sm:basis-auto">
         <span className="flex items-center gap-1.5">
           {block.source === 'call' && (
             <Phone className="size-3.5 shrink-0" aria-label={t('block.call')} />
           )}
           <span className="truncate" dir="auto">
-            {block.title}
+            {heading}
           </span>
         </span>
         <span className="block truncate text-xs text-muted-foreground" dir="auto">

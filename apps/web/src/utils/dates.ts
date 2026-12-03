@@ -19,7 +19,9 @@ export function getDisplayLocale(): string {
   return displayLocale;
 }
 
+// English is formatted the British way in the Cambray build: 20 Nov 2026, 09:00.
 export function getIntlLocale(): string {
+  if (displayLocale === 'en') return 'en-GB';
   return displayLocale === 'fa' ? 'fa-IR-u-ca-persian' : displayLocale;
 }
 

@@ -17,12 +17,12 @@ export default function DocketRegisterRow({
   const seq = parseIssueIdentifier(docket.issue.identifier)?.sequenceNumber;
   return (
     <TableRow>
-      <TableCell className="font-mono font-medium" dir="ltr">
+      <TableCell className="font-mono font-medium whitespace-nowrap" dir="ltr">
         <Link href={docketPath(docket.id)} className="hover:underline">
           {docket.number}
         </Link>
       </TableCell>
-      <TableCell className="max-w-72 truncate">
+      <TableCell className="max-w-64 truncate">
         {seq != null ? (
           <Link href={issuePath(projectKey, seq)} className="hover:underline">
             <span className="font-mono text-muted-foreground" dir="ltr">
@@ -34,13 +34,15 @@ export default function DocketRegisterRow({
           docket.issue.identifier
         )}
       </TableCell>
-      <TableCell dir="auto">{docket.client?.name ?? '—'}</TableCell>
+      <TableCell className="max-w-48 truncate" dir="auto" title={docket.client?.name}>
+        {docket.client?.name ?? '-'}
+      </TableCell>
       <TableCell>{docket.outcome && <DocketOutcomeBadge outcome={docket.outcome} />}</TableCell>
       <TableCell>
         <DocketReviewBadge status={docket.reviewStatus} />
       </TableCell>
-      <TableCell>{docket.author?.name ?? '—'}</TableCell>
-      <TableCell className="text-muted-foreground tabular-nums">
+      <TableCell className="whitespace-nowrap">{docket.author?.name ?? '-'}</TableCell>
+      <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
         {docket.stampedAt && formatUkDateTime(docket.stampedAt)}
       </TableCell>
       <TableCell>

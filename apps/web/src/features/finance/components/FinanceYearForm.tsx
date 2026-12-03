@@ -70,7 +70,7 @@ export default function FinanceYearForm({
             onChange={(e) => setProjectId(e.target.value)}
           >
             <option value="" disabled>
-              —
+              -
             </option>
             {data.projects.map((p) => (
               <option key={p.id} value={p.id}>

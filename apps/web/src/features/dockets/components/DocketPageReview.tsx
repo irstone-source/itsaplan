@@ -4,7 +4,7 @@ import { formatUkDateTime } from '@/utils/docketTime';
 
 export default function DocketPageReview({ docket }: { docket: Docket }) {
   const t = useTranslations('dockets');
-  const reviewer = docket.reviewer?.name ?? '—';
+  const reviewer = docket.reviewer?.name ?? '-';
   switch (docket.reviewStatus) {
     case 'pending':
       return <span className="text-muted-foreground">{t('review.pending')}</span>;
@@ -13,7 +13,7 @@ export default function DocketPageReview({ docket }: { docket: Docket }) {
         <span className="text-emerald-700 dark:text-emerald-300">
           {t('approvedBy', {
             name: reviewer,
-            time: docket.reviewedAt ? formatUkDateTime(docket.reviewedAt) : '—',
+            time: docket.reviewedAt ? formatUkDateTime(docket.reviewedAt) : '-',
           })}
         </span>
       );

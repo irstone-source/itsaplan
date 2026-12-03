@@ -41,6 +41,7 @@
   "backToTicket": "Back to ticket",
   "notFound": "This docket does not exist, or you cannot read it.",
   "panel": {
+    "heading": "Dockets",
     "open": "Open",
     "approve": "Approve",
     "return": "Return",

@@ -11,14 +11,7 @@ import { qk } from '@/services/queryKeys';
 import { formatPence } from '@/utils/money';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { monthLabel, toPence, toPounds } from '../utils/months';
-
-const day = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
-  });
+import { dayLabel, monthLabel, toPence, toPounds } from '../utils/months';
 
 // One month of the plan. The target is the cycle's own; break-even and pool are the
 // month's performance settings.
@@ -65,9 +58,11 @@ export default function FinanceMonthRow({ month, start }: { month: FinanceMonth;
     <tr className="border-t">
       <td className="py-1.5 whitespace-nowrap">{monthLabel(month.month)}</td>
       <td className="py-1.5 whitespace-nowrap text-muted-foreground">
-        {month.cycle ? `${day(month.cycle.startDate)} – ${day(month.cycle.endDate)}` : t('noCycle')}
+        {month.cycle
+          ? `${dayLabel(month.cycle.startDate)} to ${dayLabel(month.cycle.endDate)}`
+          : t('noCycle')}
       </td>
-      <td className="py-1.5 text-end tabular-nums">{month.cycle?.workingDays ?? '—'}</td>
+      <td className="py-1.5 text-end tabular-nums">{month.cycle?.workingDays ?? '-'}</td>
       <td className="py-1.5 text-end">
         {month.cycle ? (
           <Input
@@ -78,7 +73,7 @@ export default function FinanceMonthRow({ month, start }: { month: FinanceMonth;
             onChange={(e) => setTarget(e.target.value)}
           />
         ) : (
-          '—'
+          '-'
         )}
       </td>
       <td className="py-1.5 text-end">

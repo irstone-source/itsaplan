@@ -33,7 +33,7 @@ export default function FinancePage() {
             <ChevronLeft className="rtl:rotate-180" />
           </Button>
           <span className="min-w-56 text-center text-sm font-medium">
-            {monthLabel(data.startMonth)} – {monthLabel(last)}
+            {monthLabel(data.startMonth)} to {monthLabel(last)}
           </span>
           <Button
             variant="ghost"
