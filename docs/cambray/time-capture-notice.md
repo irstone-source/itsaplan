@@ -14,9 +14,8 @@ blocks for your answered calls: the time, the length, the direction, and the con
 name or number.
 
 **Nothing is sent without your approval.** The blocks are kept on your computer until you
-open `plan-time review`, look at them, untick any you do not want sent, and approve the
-rest. Unticked blocks are deleted on your computer. The only thing sent automatically is a
-heartbeat: the computer's name, its operating system, the agent version and whether
+send them, either by attaching a ticket's docket or in your end-of-day review (below). The
+only thing sent automatically is a heartbeat: the computer's name, its operating system, the agent version and whether
 ActivityWatch is running. It contains no activity.
 
 **Screenshots.** When you start work on a ticket with `plan-time start CON-12`, the agent
@@ -37,6 +36,19 @@ any you do not want sent. Only the screenshots you leave ticked are sent, and on
 attach the evidence docket. The docket itself contains the session's app names, window
 titles and websites, the ticked screenshots and what you write as the evidence the work
 is complete, or the blocker.
+
+**End-of-day review.** `plan-time review` shows the time outside your ticket sessions,
+grouped by day and by app and website. You put each row in one pile, and the page lists
+exactly what will be sent before you press Send:
+
+- **Client work on an existing ticket**: the blocks are sent to that ticket with the app,
+  the website and the times. The window title is not sent.
+- **Client work on a new ticket**: Plan creates the ticket with the title you write,
+  assigned to you and labelled "Scope change", and the blocks are sent to it in the same
+  way, without window titles.
+- **Internal / admin** and **Unclear**: only one total per day for each is sent (for
+  example "Tuesday: internal 1h 20m, unclear 25m"). No apps, websites, titles or times.
+- **Personal / break**: nothing is sent. Those blocks are deleted on your computer.
 
 It does not record keystrokes, full URLs, document contents, messages or email text. Time
 when you are away from the keyboard is dropped.
@@ -77,8 +89,10 @@ from it.
   tools it used, the files it named and its answer). Until a person approves it, the draft
   is visible only to people who can edit the ticket, and it is added to the ticket only
   when one of them attaches it.
-- Project owners see, per person: whether a device is set up, when it last synced, and the
-  total confirmed and pending hours this week. Not what the blocks are.
+- Project owners see, per person: whether a device is set up, when it last synced, the
+  total confirmed and pending hours this week, and a weekly breakdown: hours in ticket
+  sessions, swept to tickets, new scope-change work, internal and unclear, and the share
+  that was unplanned (new scope-change work plus unclear). Not what the blocks are.
 - Suggestions are made by rules on the server. No AI model sees your blocks unless you
   review them in your own Claude through MCP.
 
@@ -87,6 +101,7 @@ from it.
 - Blocks you have not reviewed are deleted after 30 days.
 - Blocks you ignored are deleted after 7 days.
 - Confirmed time stays as logged time on the ticket, like time entered by hand.
+- Daily totals of internal and unclear time are kept for 13 months, then deleted.
 - An attached docket and its screenshots stay on the ticket like any comment and
   attachment, until they or the ticket are deleted.
 - Screenshots of a session you discard, or leave unticked, are deleted on your computer.

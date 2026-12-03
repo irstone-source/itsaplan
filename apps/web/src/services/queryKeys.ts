@@ -326,6 +326,10 @@ export const qk = {
   // The time entries of one issue. Their sum comes with the issue, so a write
   // refreshes that read too.
   worklogs: (id: number) => ['worklogs', id] as const,
+  // A project's team time for one week; null is the current week. Under ['time', projectKey]
+  // so the time page's writes refresh it.
+  teamTime: (projectKey: string, weekStart: string | null) =>
+    ['time', projectKey, 'team', weekStart] as const,
   // A project's inbox notifications (the list, scoped by the active filters) and the
   // project's unread count (the sidebar badge + live-refresh target).
   // The viewer's cross-project work for one local date.

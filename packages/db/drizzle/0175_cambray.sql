@@ -534,3 +534,23 @@ DO $$ BEGIN
   ALTER TABLE "issue_docket" ADD CONSTRAINT "issue_docket_review_check" CHECK ("issue_docket"."review_status" IN ('pending', 'approved', 'returned'));
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "time_day_total" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"user_id" text NOT NULL,
+	"device" text NOT NULL,
+	"sweep_id" text NOT NULL,
+	"date" date NOT NULL,
+	"internal_seconds" integer NOT NULL,
+	"unclear_seconds" integer NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "time_day_total_user_id_sweep_id_date_unique" UNIQUE("user_id","sweep_id","date"),
+	CONSTRAINT "time_day_total_seconds_check" CHECK ("time_day_total"."internal_seconds" BETWEEN 0 AND 86400 AND "time_day_total"."unclear_seconds" BETWEEN 0 AND 86400)
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "time_day_total" ADD CONSTRAINT "time_day_total_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "time_day_total_user_date_idx" ON "time_day_total" USING btree ("user_id","date");

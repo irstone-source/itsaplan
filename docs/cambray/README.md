@@ -77,8 +77,9 @@ Rates (from the 12-week resource plan, 6 hours = 1 day):
 | Revenue class, fee and hours | Initiative £/day pill | Committed (retained income that must be delivered), New (a new client) or Management (MGM, running the consultancy), the monthly retainer fee, and the hours a month allocated to the client |
 | Hours limit | Playbook, under each client; Time page | Hours this month (captured time, plus Rize while it is on) against the client's limit: red flag at 60%, down tools at 70% |
 | My time | Sidebar → My time (`/time/my`) | Yesterday's blocks of activity and calls from your own computer, each with a suggested ticket or client and its confidence: accept, change, split, ignore or capture as a task; "Confirm suggested" for everything at 85 or more; a Rules tab for the mappings learned from your corrections. Only you see your blocks; a past week is read-only |
-| Time capture setup | Sidebar → My time → Setup (`/time/setup`); Today banner | Five checked steps: install ActivityWatch, create an API key, install the `plan-time` agent (served at `/plan-time.mjs`), run watch, first review; plus Screen Recording and iPhone calls on a Mac. Scope: `time-capture.md`; staff notice: `time-capture-notice.md` |
+| Time capture setup | Sidebar → My time → Setup (`/time/setup`); Today banner | Five checked steps: install ActivityWatch, create an API key, install the `plan-time` agent (served at `/plan-time.mjs`), run watch, first review (the end-of-day review); plus Screen Recording and iPhone calls on a Mac. Scope: `time-capture.md`; staff notice: `time-capture-notice.md` |
 | Team setup | Time page (owners) | Who has a device, when it was last seen, confirmed and pending hours this week |
+| End-of-day sweep | `plan-time review` on each computer; Time page → This week (owners) | Time outside ticket sessions sorted by day and app + site into client work (existing or new "Scope change" ticket), internal, personal or unclear. Client work goes as blocks without window titles, internal and unclear as daily totals only, personal never leaves the computer. Owners see each person's week: ticket sessions, swept, new work, internal, unclear and Unplanned % (new work + unclear as a share of all recorded time). Scope: `time-capture.md` section 9 |
 | Repeatable work | Top of every open cycle page | The playbook items the cycle's month makes due, grouped committed → new → management, to add in one go or one by one; an item is added once per cycle. Each becomes a ticket under its initiative, valued at its price |
 | Capacity and reserve | Cycle strip; God mode → Billing | Planned hours against capacity (working days × hours per day × the project's people, or a figure set on the cycle), with a reserve (20% by default) kept free for step-change work nobody has planned; the breakdown splits value and hours by revenue class |
 | Client report | Cycle breakdown → the copy icon on a client | The client's delivered tickets with their value and what is still in progress, as markdown to paste to them |
@@ -140,8 +141,9 @@ them (God mode → Users → Add to projects).
   reads ActivityWatch (and, with `--calls`, the iPhone calls iCloud syncs to a Mac), merges
   the raw activity into blocks of app, window title, website domain, start and end, drops
   idle time and the person's private list, and keeps the blocks on the computer. The person
-  approves them with `plan-time review`, which posts them to the api with the person's API
-  key. `plan-time start` / `finish` on a ticket adds screenshots and an evidence docket the
+  sorts them at the end of the day with `plan-time review` into client work, internal,
+  personal or unclear; client work posts as blocks without window titles, internal and
+  unclear as daily totals, personal is deleted on the computer. `plan-time start` / `finish` on a ticket adds screenshots and an evidence docket the
   person attaches to the ticket. The api suggests a ticket or a client for each block: a ticket id in the title,
   then a rule, then the person's in-progress ticket, then a call whose contact matches a
   client. The person reviews the day in **My time** (or in Claude through the MCP tools
@@ -160,7 +162,9 @@ them (God mode → Users → Add to projects).
   only, until one of them attaches it as a comment or discards it (MCP: `list_issue_dockets`, `attach_docket`,
   `discard_docket`). Design: `time-capture.md`.
 - **Team setup** (Time page, owners): each project member with their devices, when each
-  was last seen, and confirmed and pending hours this week.
+  was last seen, and confirmed and pending hours this week; below it, "This week": each
+  person's ticket sessions, swept, new work, internal, unclear and Unplanned %, with a
+  week picker.
 - **Rize sync** (God mode → Integrations → Rize): dormant. Time capture is the source of
   time; the sync stays in the code and still runs while a key is saved. With a Rize team
   admin's API key saved,

@@ -5,7 +5,7 @@ import { agentInvocationConfig, dispatchInvocations } from '#modules/agents/invo
 import { pruneAgentTraces } from '#modules/agents/core/runtime/trace-retention';
 import { sweepStaleIssues } from '#modules/issues/auto-archive';
 import { syncRizeIfConnected } from '#modules/rize/service';
-import { pruneBlocks } from '#modules/timecap/service';
+import { pruneBlocks, pruneDayTotals } from '#modules/timecap/service';
 import { db } from '@repo/db';
 import { sql } from 'drizzle-orm';
 import { sweepExpiredShares } from '#modules/share/service';
@@ -40,6 +40,8 @@ export function startBackgroundJobs(): void {
 async function pruneTimeBlocks(): Promise<void> {
   const deleted = await pruneBlocks();
   if (deleted > 0) console.log(`[background] pruned ${deleted} unconfirmed time blocks`);
+  const totals = await pruneDayTotals();
+  if (totals > 0) console.log(`[background] pruned ${totals} time day totals`);
 }
 
 // One replica syncs at a time: the others find the advisory lock taken and skip.

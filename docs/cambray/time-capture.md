@@ -43,6 +43,8 @@ as the source of time.
   never sent. Blocks (app, window title, website domain, start and end) are held in a
   local outbox until the person approves them in `plan-time review`; a block they untick
   is deleted on the computer and never sent.
+- An end-of-day sweep (section 9) sends no window titles. Internal and unclear time
+  leaves the computer as one total per day; personal time does not leave it at all.
 - The only thing sent without a review is the heartbeat: device name, platform, agent
   version and whether ActivityWatch is running. It carries no activity.
 - Screenshots are taken only during a ticket session (`plan-time start`), every 5
@@ -110,6 +112,12 @@ as the source of time.
 - the target: `issue_id`, `initiative_id`, or `ignore` (boolean)
 - `hits`, `created_at`
 
+**`time_day_total`** — a person's internal and unclear time for one day, from an
+end-of-day sweep:
+- `id`, `user_id` (FK, cascade), `device`, `sweep_id`, `date`
+- `internal_seconds`, `unclear_seconds`, `created_at`
+- unique `(user_id, sweep_id, date)`: a resent sweep adds nothing
+
 **`issue_worklog.time_block_id`** (unique, FK cascade): a confirmed block that has a
 ticket mirrors as one worklog, in the same way as `rize_entry_id`.
 
@@ -161,9 +169,9 @@ a block offers "Always ignore". An owner can promote a personal rule to a team r
     outbox. Nothing is sent.
   - `watch`: sync every 15 minutes in the foreground, and take a session's screenshots
     while one is open.
-  - `review`: opens the local review page for the outbox. Approved blocks are sent to
-    `POST /time/agent/blocks`; unticked ones are deleted. `--yes` sends the printed list
-    from the terminal instead.
+  - `review`: the end-of-day sweep (section 9). Opens the local review page for the
+    outbox, which holds the time outside ticket sessions. `--yes` puts every row in
+    Unclear after a y/N in the terminal, for scripted use.
   - `start CON-12 [--agent "<name>"]`: checks the ticket exists, records the session start
     and asks before moving the ticket to its project's first started column.
   - `pause`, `resume`, `discard` (deletes the session folder).
@@ -171,7 +179,8 @@ a block offers "Always ignore". An owner can promote a personal rule to a team r
     **Attach** the ticked screenshots are uploaded as attachments, the docket is uploaded
     as `docket-CON-12-<date>.md`, `POST /issues/:id/dockets` stamps it (the session id is
     its idempotency key, so a resumed Attach does not stamp twice), and the session's
-    blocks are sent with `issueId`, so they are confirmed to the ticket. A complete docket
+    blocks are sent with `issueId` and `detail.via = 'session'`, so they are confirmed to
+    the ticket. A complete docket
     logs "sent for review: <number>"; the ticket moves to its completed column when a lead
     approves it. The session folder is deleted afterwards (`--keep` retains it).
   - `sent`: prints the request log.
@@ -223,7 +232,19 @@ a block offers "Always ignore". An owner can promote a personal rule to a team r
     as its person could not confirm it either
   - answers the inserted, updated and skipped counts
 
+- `POST /time/agent/tickets` `{ projectKey, title }`: a ticket for new work found in a
+  sweep. Needs `work_items` create on the project. Created in the project's first
+  unstarted column, assigned to the caller, with the label "Scope change" (matched
+  case-insensitively, created once if the project has none). An `@` in the title is
+  neutralised. Answers `{ id, identifier, title }`.
+- `POST /time/agent/day-totals` `{ device, sweepId, days: [{ date, internalSeconds, unclearSeconds }] }`:
+  stores one `time_day_total` row per day. A retry with the same `sweepId` is a no-op.
+  Each date is within the last 8 days and not in the future; each value is 0 to 86,400.
+
 **The person**:
+- `GET /me/time/open-tickets`: the caller's open tickets in every project
+  (`{ id, identifier, title, projectKey }[]`, assigned to them, unstarted or started, at
+  most 200), for the sweep's ticket picker
 - `GET /me/time?date=YYYY-MM-DD` returns:
   - the day's blocks with their suggestions and allocations
   - totals (captured, confirmed, pending)
@@ -238,8 +259,9 @@ a block offers "Always ignore". An owner can promote a personal rule to a team r
   first device was set up (the Today banner)
 
 **The team** (project owners and God):
-- `GET /projects/:key/time/team`: each project member, their devices, last seen, and
-  confirmed hours this week
+- `GET /projects/:key/time/team[?weekStart=YYYY-MM-DD]`: each project member, their
+  devices, last seen, confirmed hours this week, and `week`, the breakdown of one week
+  (section 9). Without `weekStart`, the current week
 - `POST /projects/:key/time/rules/:id/promote`
 
 **Time page totals.** `getTimeOverview` adds confirmed blocks per initiative to the Rize
@@ -289,8 +311,9 @@ ignored blocks older than 7, once an hour.
   2. create an API key, linking to the account's API keys
   3. download and set up the agent, with commands to copy
   4. run watch: checked by the device's heartbeat in the last 24 hours
-  5. first review (`plan-time review`, and `start` / `finish` for a ticket): checked by a
-     block having arrived
+  5. first review: the end-of-day review (`plan-time review`), which sorts time outside
+     ticket sessions into client work, internal, personal or unclear, and `start` /
+     `finish` for a ticket. Checked by a block having arrived
   - plus Screen Recording (Mac): System Settings → Privacy & Security → Screen Recording,
     allow the terminal app or Node; and Calls (Mac): Full Disk Access and `--calls`
 - **Today banner.** With no device seen in 24 hours: "Set up time capture" → Setup. With
@@ -301,8 +324,10 @@ ignored blocks older than 7, once an hour.
 - **Issue detail.** Above the activity feed: the issue's stamped dockets (section 8), and
   each draft agent docket as "Agent docket waiting for approval", with a collapsed preview
   and **Attach** and **Discard**. Only people who can edit the issue see the drafts.
-- **Time page** (Consulting): a "Team setup" list (who has a device, last seen,
-  confirmed this week) for owners, and the client totals now include captured time.
+- **Time page** (Consulting): for owners, a "Team setup" list (who has a device, last
+  seen, confirmed this week) and a "This week" table (section 9) with a week picker that
+  steps back a Monday at a time and stops at the current week. The client totals include
+  captured time.
 - **i18n.** `timecap` and `dockets` namespaces, and `issue.dockets`, in every locale.
 
 ## 8. Stamped dockets
@@ -387,7 +412,57 @@ stamped dockets, newest first, filtered by client, outcome and review. Counts at
 Delivered (approved), Pending review, Blocked, Returned. Each row links to its docket
 page; **Check** runs verify on that row only.
 
-## 9. Tests
+## 9. End-of-day sweep
+
+Attaching a docket takes the session's time out of the outbox, so what is left there at the
+end of the day is the time outside ticket sessions. `plan-time review` sorts it.
+
+**The page.** Blocks are grouped by day (Europe/London), and within a day by app + site:
+one row per group, which expands to its blocks. Each row goes in one pile:
+
+- **Client work → existing ticket**: a picker of the person's open tickets
+  (`GET /me/time/open-tickets`), or a typed identifier (`CON-12`). A row with a ticket
+  identifier in its window title starts with that ticket chosen.
+- **Client work → new ticket**: a project and a title the person writes.
+- **Internal / admin**
+- **Personal / break**
+- **Unclear**
+
+Send stays blocked until every row has a pile ("Choose a pile for every row"); "Set the
+rest to Internal" fills the rest. The page lists exactly what Send will upload.
+
+**What is sent, per pile:**
+
+| Pile | Sent |
+| --- | --- |
+| Client work → existing ticket | Its blocks to `POST /time/agent/blocks` with `issueId`, an empty title, the app and domain, `detail.via = 'sweep'` |
+| Client work → new ticket | The ticket first (`POST /time/agent/tickets`, label "Scope change"), then its blocks as above with `detail.via = 'sweep-new'` |
+| Internal / admin | One total per day (`POST /time/agent/day-totals`), no blocks |
+| Unclear | One total per day, in the same call, no blocks |
+| Personal / break | Nothing. The blocks are deleted on the computer |
+
+No window title is sent in a sweep.
+
+**Resumable.** Send writes a sweep file on the computer with the sweep id and each step
+done (tickets created, blocks sent, totals sent). A Send that stops part way resumes from
+there: no ticket is created twice, and the day totals are keyed by the sweep id.
+
+**The week breakdown.** `GET /projects/:key/time/team` gives each member a `week` for the
+week starting Monday 00:00 London (`?weekStart=YYYY-MM-DD` for an earlier Monday):
+
+- `sessionSeconds`: confirmed blocks with `via = 'session'` or no `via`
+- `sweptSeconds`: confirmed blocks with `via = 'sweep'`
+- `newWorkSeconds`: confirmed blocks with `via = 'sweep-new'`
+- `internalSeconds`, `unclearSeconds`: the sums of the person's day totals
+- `unplannedPercent`: round(100 × (new work + unclear) ÷ all five), null when nothing was
+  recorded
+
+The Time page shows it as "This week": one row per person with Ticket sessions, Swept to
+tickets, New work (scope change), Internal and Unclear as hours:minutes, and Unplanned %,
+amber from 25% and red from 40%, "-" when null. Unplanned = new scope-change work + unclear
+time, as a share of all recorded time.
+
+## 10. Tests
 
 - **API integration:**
   - upload is idempotent and never overwrites a confirmed block
@@ -414,9 +489,10 @@ page; **Check** runs verify on that row only.
   - a screenshot is skipped when idle or when a private app is in front
   - the review server binds 127.0.0.1 and refuses a request without the token
 - **Rendered check:** the local stack with a fake ActivityWatch server; screenshots of
-  My time, Setup, the Today banner, and the Time page team list.
+  My time, Setup, the Today banner, the sweep page, and the Time page team list and week
+  table.
 
-## 10. Rollout
+## 11. Rollout
 
 1. Deploy as v1.5.0-cambray.3.
 2. Ian sends the notice.

@@ -45,6 +45,31 @@ export const UploadResponse = t.Object({
   skipped: t.Number(),
 });
 
+export const agentTicketBody = t.Object({
+  projectKey: t.String({ minLength: 1 }),
+  title: t.String({ minLength: 1, maxLength: 300 }),
+});
+
+export const AgentTicketResponse = t.Object({
+  id: t.Number(),
+  identifier: t.String(),
+  title: t.String(),
+});
+
+const DaySeconds = t.Integer({ minimum: 0, maximum: 86_400 });
+
+export const dayTotalsBody = t.Object({
+  device: t.String({ minLength: 1, maxLength: 120 }),
+  // Random per sweep; the same sweep sent again adds nothing.
+  sweepId: t.String({ minLength: 8, maxLength: 64 }),
+  days: t.Array(
+    t.Object({ date: IsoDay, internalSeconds: DaySeconds, unclearSeconds: DaySeconds }),
+    { minItems: 1, maxItems: 9 },
+  ),
+});
+
+export const DayTotalsResponse = t.Object({ inserted: t.Number(), skipped: t.Number() });
+
 // ── The person ─────────────────────────────────────────────────────────────
 
 export const dayQuery = t.Object({ date: t.Optional(IsoDay) });
@@ -55,6 +80,8 @@ const IssueRef = t.Object({
   title: t.String(),
   projectKey: t.String(),
 });
+
+export const OpenTicketsResponse = t.Array(IssueRef);
 const InitiativeRef = t.Object({ id: t.Number(), title: t.String() });
 
 export const TimeBlockResponse = t.Object({
@@ -168,6 +195,9 @@ export const MyStatusResponse = t.Object({
 
 // ── The team ───────────────────────────────────────────────────────────────
 
+// weekStart: a Monday; defaults to the current week.
+export const teamTimeQuery = t.Object({ weekStart: t.Optional(IsoDay) });
+
 export const TeamTimeResponse = t.Array(
   t.Object({
     userId: t.String(),
@@ -175,6 +205,18 @@ export const TeamTimeResponse = t.Array(
     devices: t.Array(DeviceResponse),
     confirmedSecondsThisWeek: t.Number(),
     pendingSecondsThisWeek: t.Number(),
+    // The member's week across all projects: confirmed blocks by how they reached a
+    // ticket, and the day totals of their sweeps.
+    week: t.Object({
+      weekStart: t.String(),
+      sessionSeconds: t.Number(),
+      sweptSeconds: t.Number(),
+      newWorkSeconds: t.Number(),
+      internalSeconds: t.Number(),
+      unclearSeconds: t.Number(),
+      // (new work + unclear) / all of the above, null when nothing was recorded.
+      unplannedPercent: t.Nullable(t.Number()),
+    }),
   }),
 );
 

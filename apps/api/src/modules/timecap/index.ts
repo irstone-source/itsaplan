@@ -1,12 +1,15 @@
 import { Elysia, t } from 'elysia';
 import { authContext } from '#shared/auth-context';
 import { requireUser } from '#shared/access';
-import { guards } from '#shared/guards';
+import { guards, requiresPermission } from '#shared/guards';
 import { noContent } from '#shared/http';
 import { commonErrors, errors } from '#shared/responses';
 import { mcpTool } from '#mcp/generate';
 import {
+  AgentTicketResponse,
   ConfirmDayResponse,
+  DayTotalsResponse,
+  OpenTicketsResponse,
   DeviceResponse,
   MyDayResponse,
   MyStatusResponse,
@@ -15,16 +18,19 @@ import {
   TimeBlockResponse,
   TimeRuleResponse,
   UploadResponse,
+  agentTicketBody,
   allocateBody,
   blockParams,
   captureBody,
   confirmDayBody,
   createRuleBody,
   dayQuery,
+  dayTotalsBody,
   heartbeatBody,
   projectRuleParams,
   ruleParams,
   splitBody,
+  teamTimeQuery,
   uploadBlocksBody,
 } from './model';
 import {
@@ -32,13 +38,16 @@ import {
   captureTask,
   confirmDay,
   createRule,
+  createSweepTicket,
   deleteRule,
   getMyDay,
   getMyStatus,
   getTeamTime,
   heartbeat,
+  listOpenTickets,
   listRules,
   promoteRule,
+  recordDayTotals,
   splitBlock,
   uploadBlocks,
 } from './service';
@@ -72,6 +81,48 @@ export const timecapRoutes = new Elysia({ name: 'timecap', detail: { tags: ['Tim
       },
     },
   )
+  .post(
+    '/time/agent/tickets',
+    async ({ user, body, request, set }) => {
+      const created = await createSweepTicket(requireUser(user), body, request);
+      set.status = 201;
+      return created;
+    },
+    {
+      body: agentTicketBody,
+      response: { 201: AgentTicketResponse, ...commonErrors, ...errors(409) },
+      detail: {
+        summary: 'Create a ticket for new work found in a sweep',
+        description:
+          "Creates the ticket in the project's first unstarted column, assigned to the caller " +
+          'and labelled "Scope change" (the label is made when the project has none). ' +
+          'An @ in the title mentions no one.',
+        ...requiresPermission(['work_items', 'create']),
+        ...mcpTool('create_scope_change_ticket'),
+      },
+    },
+  )
+  .post('/time/agent/day-totals', ({ user, body }) => recordDayTotals(requireUser(user).id, body), {
+    body: dayTotalsBody,
+    response: { 200: DayTotalsResponse, ...errors(400, 401) },
+    detail: {
+      summary: "Record a sweep's internal and unclear seconds per day",
+      description:
+        'One row per London day of the sweep; a day the same sweepId already recorded is ' +
+        'skipped. A date is today or up to 8 days back; each value is 0 to 86400.',
+      ...mcpTool('record_time_day_totals'),
+    },
+  })
+  .get('/me/time/open-tickets', ({ user }) => listOpenTickets(requireUser(user).id), {
+    response: { 200: OpenTicketsResponse, ...errors(401) },
+    detail: {
+      summary: "List the viewer's open tickets",
+      description:
+        'Tickets assigned to the viewer in an unstarted or started column, across the ' +
+        'projects they can reach, at most 200.',
+      ...mcpTool('list_my_open_tickets'),
+    },
+  })
   .get('/me/time', ({ user, query }) => getMyDay(requireUser(user), query.date ?? yesterday()), {
     query: dayQuery,
     response: { 200: MyDayResponse, ...errors(400, 401) },
@@ -194,14 +245,22 @@ export const timecapTeamRoutes = new Elysia({
 })
   .use(authContext)
   .use(guards)
-  .get('/projects/:projectKey/time/team', ({ project }) => getTeamTime(project.id), {
-    projectOwner: true,
-    response: { 200: TeamTimeResponse, ...commonErrors },
-    detail: {
-      summary: "List the project members' time capture",
-      description: 'Each member, their devices, and their confirmed and pending seconds this week.',
+  .get(
+    '/projects/:projectKey/time/team',
+    ({ project, query }) => getTeamTime(project.id, query.weekStart),
+    {
+      query: teamTimeQuery,
+      projectOwner: true,
+      response: { 200: TeamTimeResponse, ...commonErrors },
+      detail: {
+        summary: "List the project members' time capture",
+        description:
+          'Each member, their devices, their confirmed and pending seconds this week, and ' +
+          'the week of weekStart (a Monday, default this week) across all their projects: ' +
+          'ticket sessions, swept and new work, internal and unclear time.',
+      },
     },
-  })
+  )
   .post(
     '/projects/:projectKey/time/rules/:ruleId/promote',
     ({ project, user, params }) => promoteRule(project.id, requireUser(user).id, params.ruleId),

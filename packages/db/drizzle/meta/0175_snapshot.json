@@ -13498,6 +13498,119 @@
       },
       "isRLSEnabled": false
     },
+    "public.time_day_total": {
+      "name": "time_day_total",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device": {
+          "name": "device",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sweep_id": {
+          "name": "sweep_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "date": {
+          "name": "date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "internal_seconds": {
+          "name": "internal_seconds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unclear_seconds": {
+          "name": "unclear_seconds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "time_day_total_user_date_idx": {
+          "name": "time_day_total_user_date_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "time_day_total_user_id_user_id_fk": {
+          "name": "time_day_total_user_id_user_id_fk",
+          "tableFrom": "time_day_total",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "time_day_total_user_id_sweep_id_date_unique": {
+          "name": "time_day_total_user_id_sweep_id_date_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "sweep_id",
+            "date"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "time_day_total_seconds_check": {
+          "name": "time_day_total_seconds_check",
+          "value": "\"time_day_total\".\"internal_seconds\" BETWEEN 0 AND 86400 AND \"time_day_total\".\"unclear_seconds\" BETWEEN 0 AND 86400"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.time_device": {
       "name": "time_device",
       "schema": "",

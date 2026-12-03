@@ -11,10 +11,12 @@ import TimeClients from './components/TimeClients';
 import TimeClientMap from './components/TimeClientMap';
 import TimeUnmatched from './components/TimeUnmatched';
 import TimeTeamSetup from './components/TimeTeamSetup';
+import TimeTeamWeek from './components/TimeTeamWeek';
 import { useTimeOverview } from './services/time.service';
 
 // A month of time: each client against its limit, the Rize clients mapped to
-// initiatives, the time not yet tied to a ticket, and for owners the team's capture setup.
+// initiatives, the time not yet tied to a ticket, and for owners the team's capture setup
+// and where its time went week by week.
 export default function TimePage() {
   const t = useTranslations('time');
   const { projectKey } = useShellRoute();
@@ -48,6 +50,7 @@ export default function TimePage() {
           <TimeClientMap projectKey={projectKey} rizeClients={data.rizeClients} />
           <TimeUnmatched projectKey={projectKey} entries={data.unmatched} />
           {isOwner && <TimeTeamSetup projectKey={projectKey} />}
+          {isOwner && <TimeTeamWeek projectKey={projectKey} />}
         </div>
       )}
     </SectionPageView>

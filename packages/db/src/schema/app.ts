@@ -2177,6 +2177,33 @@ export const timeBlock = pgTable(
   ],
 );
 
+// A person's internal and unclear seconds for one London day, from one end-of-day sweep of
+// the time capture agent. The blocks behind them stay on the person's computer; a sweep
+// sent again repeats its sweep_id and adds nothing.
+export const timeDayTotal = pgTable(
+  'time_day_total',
+  {
+    id: serial('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    device: text('device').notNull(),
+    sweepId: text('sweep_id').notNull(),
+    date: date('date').notNull(),
+    internalSeconds: integer('internal_seconds').notNull(),
+    unclearSeconds: integer('unclear_seconds').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique().on(t.userId, t.sweepId, t.date),
+    check(
+      'time_day_total_seconds_check',
+      sql`${t.internalSeconds} BETWEEN 0 AND 86400 AND ${t.unclearSeconds} BETWEEN 0 AND 86400`,
+    ),
+    index('time_day_total_user_date_idx').on(t.userId, t.date),
+  ],
+);
+
 // A learned mapping from a block to a ticket, an initiative or "ignore". user_id null
 // is a team rule, which a project owner promotes from a personal one.
 export const timeRule = pgTable(

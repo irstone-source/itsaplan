@@ -8,18 +8,22 @@ import {
   label,
   project,
   projectMember,
+  projectColumn,
   timeBlock,
+  timeDayTotal,
   timeDevice,
   timeRule,
 } from '@repo/db';
-import { and, asc, eq, gt, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { HttpError, iso } from '#shared/lib';
 import { assertPermission, getProjectAccess, type AuthUser } from '#shared/access';
+import { assertProjectReachable } from '#shared/guards';
 import { listColumns } from '#modules/columns/service';
+import { quiet } from '#modules/dockets/draft';
 import { createIssue, getIssueBySequence } from '#modules/issues/service';
 import { listAllMembers } from '#modules/members/service';
 import { getProjectByRef } from '#modules/projects/service';
-import { londonDate, londonDayRange, londonWeekStart } from './london';
+import { londonDate, londonDayRange, londonMidnight, londonWeekStart } from './london';
 import {
   callContact,
   distinctiveWord,
@@ -1003,7 +1007,153 @@ export async function promoteRule(
   return (await toRuleDtos([updated!]))[0]!;
 }
 
+// ── The end-of-day sweep ───────────────────────────────────────────────────
+
+export const SCOPE_CHANGE_LABEL = 'Scope change';
+// How far back a sweep may report a day: the agent reads at most 7 days of activity.
+const DAY_TOTAL_MAX_AGE_DAYS = 8;
+
+// The project's "Scope change" label, found case-insensitively and made when missing. A
+// concurrent sweep that made it first wins the unique (project, name) and is read back.
+async function scopeChangeLabel(projectId: number): Promise<number> {
+  const find = () =>
+    db
+      .select({ id: label.id })
+      .from(label)
+      .where(
+        and(
+          eq(label.projectId, projectId),
+          sql`lower(${label.name}) = lower(${SCOPE_CHANGE_LABEL})`,
+        ),
+      )
+      .orderBy(asc(label.id))
+      .limit(1);
+  const [found] = await find();
+  if (found) return found.id;
+  await db.insert(label).values({ projectId, name: SCOPE_CHANGE_LABEL }).onConflictDoNothing();
+  const [made] = await find();
+  return made!.id;
+}
+
+// New work found in a sweep: a ticket in the project's first unstarted column, assigned to
+// the person and labelled "Scope change".
+export async function createSweepTicket(
+  user: AuthUser,
+  input: { projectKey: string; title: string },
+  request: Request,
+): Promise<{ id: number; identifier: string; title: string }> {
+  const target = await getProjectByRef(input.projectKey, user.id);
+  if (!target || !(await getProjectAccess(target.id, user.id))) {
+    throw new HttpError(404, `Project '${input.projectKey}' not found`);
+  }
+  await assertProjectReachable(target.id, request);
+  await assertPermission(target.id, user, 'work_items', 'create');
+  const title = quiet(input.title.replace(/\s+/g, ' ').trim());
+  if (!title) throw new HttpError(400, 'title must not be blank');
+  const column = (await listColumns(target.id)).find((c) => c.stateType === 'unstarted');
+  if (!column) throw new HttpError(409, 'The project has no unstarted column');
+  const created = await createIssue(
+    target,
+    {
+      columnId: column.id,
+      title,
+      assigneeUserId: user.id,
+      labelIds: [await scopeChangeLabel(target.id)],
+    },
+    user.id,
+  );
+  return { id: created.id, identifier: created.identifier, title: created.title };
+}
+
+export interface DayTotalInput {
+  date: string;
+  internalSeconds: number;
+  unclearSeconds: number;
+}
+
+// The internal and unclear seconds per day of one sweep. A day this sweep already
+// recorded is skipped, so a retried request adds nothing.
+export async function recordDayTotals(
+  userId: string,
+  input: { device: string; sweepId: string; days: DayTotalInput[] },
+  now = new Date(),
+): Promise<{ inserted: number; skipped: number }> {
+  const today = londonDate(now);
+  const oldest = londonDate(new Date(now.getTime() - DAY_TOTAL_MAX_AGE_DAYS * DAY_MS));
+  const dates = new Set<string>();
+  for (const day of input.days) {
+    londonDayRange(day.date);
+    if (day.date > today) throw new HttpError(400, `${day.date} is in the future`);
+    if (day.date < oldest) {
+      throw new HttpError(400, `${day.date} is more than ${DAY_TOTAL_MAX_AGE_DAYS} days ago`);
+    }
+    if (dates.has(day.date)) throw new HttpError(400, `${day.date} appears twice`);
+    dates.add(day.date);
+  }
+  const inserted = await db
+    .insert(timeDayTotal)
+    .values(input.days.map((d) => ({ userId, device: input.device, sweepId: input.sweepId, ...d })))
+    .onConflictDoNothing({
+      target: [timeDayTotal.userId, timeDayTotal.sweepId, timeDayTotal.date],
+    })
+    .returning({ id: timeDayTotal.id });
+  return { inserted: inserted.length, skipped: input.days.length - inserted.length };
+}
+
+// The tickets assigned to the person, not archived, in an unstarted or started column of a
+// project they can reach, for the sweep's ticket picker.
+export async function listOpenTickets(userId: string): Promise<IssueRef[]> {
+  const rows = await db
+    .select({
+      id: issue.id,
+      projectId: issue.projectId,
+      sequenceNumber: issue.sequenceNumber,
+      title: issue.title,
+      projectKey: project.key,
+    })
+    .from(issue)
+    .innerJoin(project, eq(project.id, issue.projectId))
+    .innerJoin(projectColumn, eq(projectColumn.id, issue.columnId))
+    .where(
+      and(
+        eq(issue.assigneeUserId, userId),
+        isNull(issue.archivedAt),
+        isNull(project.archivedAt),
+        inArray(projectColumn.stateType, ['unstarted', 'started']),
+      ),
+    )
+    .orderBy(asc(project.key), asc(issue.sequenceNumber))
+    .limit(OPEN_TICKETS_LIMIT);
+  const reachable = new Map<number, boolean>();
+  const out: IssueRef[] = [];
+  for (const row of rows) {
+    if (!reachable.has(row.projectId)) {
+      reachable.set(row.projectId, (await getProjectAccess(row.projectId, userId)) !== null);
+    }
+    if (!reachable.get(row.projectId)) continue;
+    out.push({
+      id: row.id,
+      identifier: `${row.projectKey}-${row.sequenceNumber}`,
+      title: row.title,
+      projectKey: row.projectKey,
+    });
+  }
+  return out;
+}
+
+const OPEN_TICKETS_LIMIT = 200;
+
 // ── The team ───────────────────────────────────────────────────────────────
+
+export interface WeekBreakdown {
+  weekStart: string;
+  sessionSeconds: number;
+  sweptSeconds: number;
+  newWorkSeconds: number;
+  internalSeconds: number;
+  unclearSeconds: number;
+  unplannedPercent: number | null;
+}
 
 export interface TeamMemberTime {
   userId: string;
@@ -1011,9 +1161,98 @@ export interface TeamMemberTime {
   devices: DeviceDto[];
   confirmedSecondsThisWeek: number;
   pendingSecondsThisWeek: number;
+  week: WeekBreakdown;
 }
 
-export async function getTeamTime(projectId: number): Promise<TeamMemberTime[]> {
+function addDays(day: string, days: number): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d! + days)).toISOString().slice(0, 10);
+}
+
+// The Monday a week view starts on: the one given, else the current week's.
+function weekStartDay(weekStart: string | undefined): string {
+  if (weekStart === undefined) return londonDate(londonWeekStart(new Date()));
+  londonDayRange(weekStart);
+  if (new Date(`${weekStart}T00:00:00Z`).getUTCDay() !== 1) {
+    throw new HttpError(400, 'weekStart must be a Monday');
+  }
+  if (londonMidnight(weekStart) > new Date())
+    throw new HttpError(400, 'weekStart is in the future');
+  return weekStart;
+}
+
+export function unplannedPercent(w: Omit<WeekBreakdown, 'weekStart' | 'unplannedPercent'>) {
+  const total =
+    w.sessionSeconds + w.sweptSeconds + w.newWorkSeconds + w.internalSeconds + w.unclearSeconds;
+  return total === 0 ? null : Math.round((100 * (w.newWorkSeconds + w.unclearSeconds)) / total);
+}
+
+// Each member's week across all their projects. A confirmed block counts by how it reached
+// its ticket (detail.via: a work session or none, a sweep to an existing ticket, a sweep to
+// new work); internal and unclear are the sweeps' day totals.
+async function weekBreakdowns(
+  ids: string[],
+  weekStart: string,
+): Promise<Map<string, WeekBreakdown>> {
+  const nextMonday = addDays(weekStart, 7);
+  const from = londonMidnight(weekStart);
+  const to = londonMidnight(nextMonday);
+  const via = sql<string>`coalesce(${timeBlock.detail}->>'via', 'session')`;
+  const blocks = await db
+    .select({
+      userId: timeBlock.userId,
+      via,
+      seconds: sql<number>`coalesce(sum(${timeBlock.seconds}), 0)::int`,
+    })
+    .from(timeBlock)
+    .where(
+      and(
+        inArray(timeBlock.userId, ids),
+        eq(timeBlock.status, 'confirmed'),
+        gte(timeBlock.startedAt, from),
+        lt(timeBlock.startedAt, to),
+      ),
+    )
+    .groupBy(timeBlock.userId, via);
+  const totals = await db
+    .select({
+      userId: timeDayTotal.userId,
+      internal: sql<number>`coalesce(sum(${timeDayTotal.internalSeconds}), 0)::int`,
+      unclear: sql<number>`coalesce(sum(${timeDayTotal.unclearSeconds}), 0)::int`,
+    })
+    .from(timeDayTotal)
+    .where(
+      and(
+        inArray(timeDayTotal.userId, ids),
+        gte(timeDayTotal.date, weekStart),
+        lte(timeDayTotal.date, addDays(weekStart, 6)),
+      ),
+    )
+    .groupBy(timeDayTotal.userId);
+  const out = new Map<string, WeekBreakdown>();
+  for (const id of ids) {
+    const sum = (kind: string) =>
+      blocks.find((b) => b.userId === id && b.via === kind)?.seconds ?? 0;
+    const days = totals.find((r) => r.userId === id);
+    const week = {
+      sessionSeconds: blocks
+        .filter((b) => b.userId === id && b.via !== 'sweep' && b.via !== 'sweep-new')
+        .reduce((n, b) => n + b.seconds, 0),
+      sweptSeconds: sum('sweep'),
+      newWorkSeconds: sum('sweep-new'),
+      internalSeconds: days?.internal ?? 0,
+      unclearSeconds: days?.unclear ?? 0,
+    };
+    out.set(id, { weekStart, ...week, unplannedPercent: unplannedPercent(week) });
+  }
+  return out;
+}
+
+export async function getTeamTime(
+  projectId: number,
+  weekStart?: string,
+): Promise<TeamMemberTime[]> {
+  const start = weekStartDay(weekStart);
   const members = await listAllMembers(projectId);
   const ids = members.map((m) => m.userId);
   if (ids.length === 0) return [];
@@ -1031,6 +1270,7 @@ export async function getTeamTime(projectId: number): Promise<TeamMemberTime[]> 
     .groupBy(timeBlock.userId, timeBlock.status);
   const seconds = (userId: string, status: string) =>
     sums.find((s) => s.userId === userId && s.status === status)?.seconds ?? 0;
+  const weeks = await weekBreakdowns(ids, start);
   return members
     .map((m) => ({
       userId: m.userId,
@@ -1038,6 +1278,7 @@ export async function getTeamTime(projectId: number): Promise<TeamMemberTime[]> 
       devices: devices.get(m.userId) ?? [],
       confirmedSecondsThisWeek: seconds(m.userId, 'confirmed'),
       pendingSecondsThisWeek: seconds(m.userId, 'pending'),
+      week: weeks.get(m.userId)!,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -1061,6 +1302,16 @@ export async function pruneBlocks(now = new Date()): Promise<number> {
       ),
     )
     .returning({ id: timeBlock.id });
+  return deleted.length;
+}
+
+export async function pruneDayTotals(now = new Date()): Promise<number> {
+  const cutoff = new Date(now);
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - 13);
+  const deleted = await db
+    .delete(timeDayTotal)
+    .where(lt(timeDayTotal.date, londonDate(cutoff)))
+    .returning({ id: timeDayTotal.id });
   return deleted.length;
 }
 

@@ -115,6 +115,19 @@ export interface TeamTimeMember {
   devices: TimeDevice[];
   confirmedSecondsThisWeek: number;
   pendingSecondsThisWeek: number;
+  week: TeamTimeWeek;
+}
+
+// One member's recorded time for a week. Unplanned = new scope-change work plus unclear
+// time, as a share of all of it; null when nothing was recorded.
+export interface TeamTimeWeek {
+  weekStart: string;
+  sessionSeconds: number;
+  sweptSeconds: number;
+  newWorkSeconds: number;
+  internalSeconds: number;
+  unclearSeconds: number;
+  unplannedPercent: number | null;
 }
 
 export const getMyTime = (date: string, signal?: AbortSignal) =>
@@ -156,8 +169,12 @@ export const createTimeRule = (input: NewTimeRule) =>
 export const deleteTimeRule = (ruleId: number) =>
   request<void>(`/me/time/rules/${ruleId}`, { method: 'DELETE' });
 
-export const getTeamTime = (projectKey: string, signal?: AbortSignal) =>
-  request<TeamTimeMember[]>(`/projects/${projectKey}/time/team`, { signal });
+// Without a week start, the current week.
+export const getTeamTime = (projectKey: string, weekStart: string | null, signal?: AbortSignal) =>
+  request<TeamTimeMember[]>(
+    `/projects/${projectKey}/time/team${weekStart ? `?weekStart=${weekStart}` : ''}`,
+    { signal },
+  );
 
 export const promoteTimeRule = (projectKey: string, ruleId: number) =>
   request<TimeRule>(`/projects/${projectKey}/time/rules/${ruleId}/promote`, { method: 'POST' });

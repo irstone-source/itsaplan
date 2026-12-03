@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getTimeOverview, linkTimeEntry, mapRizeClient } from '@/lib/api/endpoints/rize';
 import { getTeamTime } from '@/lib/api/endpoints/timecap';
+import { qk } from '@/services/queryKeys';
 
 const timeKey = (projectKey: string, month: string) => ['time', projectKey, month] as const;
 
-export function useTeamTime(projectKey: string | null) {
+// A null week start reads the current week.
+export function useTeamTime(projectKey: string | null, weekStart: string | null = null) {
   return useQuery({
-    queryKey: ['time', projectKey ?? '', 'team'] as const,
-    queryFn: ({ signal }) => getTeamTime(projectKey!, signal),
+    queryKey: qk.teamTime(projectKey ?? '', weekStart),
+    queryFn: ({ signal }) => getTeamTime(projectKey!, weekStart, signal),
     enabled: projectKey != null,
   });
 }
