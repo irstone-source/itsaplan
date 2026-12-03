@@ -20,9 +20,10 @@ import {
   AssigneeAvatar,
   DateBadge,
   DelegateAvatar,
+  LabelBadge,
+  PILL,
   PriorityBadge,
 } from '@/features/issue/components/shared/IssueBadges';
-import { LabelBadge } from '@/components/common/LabelBadge';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { StateIcon } from '@/features/issue/components/shared/IssueIcons';
@@ -85,7 +86,7 @@ export function IssueCardBody({
       {(has('id') || (has('priority') && issue.priority) || timed || value) && (
         <div
           className={cn(
-            'mb-1.5 flex items-center gap-2',
+            'mb-2 flex items-center gap-2',
             has('id') ? 'justify-between' : 'justify-end',
           )}
         >
@@ -93,7 +94,7 @@ export function IssueCardBody({
             <IssueIdentifier
               issue={issue}
               className="text-xs text-muted-foreground"
-              onOpenParent={onOpen}
+              onOpenAncestor={onOpen}
             />
           )}
           <span className="flex items-center gap-2">
@@ -118,7 +119,7 @@ export function IssueCardBody({
         </div>
       )}
 
-      <div className="mb-2 flex items-start gap-1.5">
+      <div className="mb-2 flex items-start gap-2">
         {has('status') && column && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -139,10 +140,7 @@ export function IssueCardBody({
           {has('statusAge') && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Badge
-                  variant="outline"
-                  className="rounded-full px-1.5 py-0.5 text-[10px] text-muted-foreground"
-                >
+                <Badge variant="outline" className={PILL}>
                   <Timer className="size-2.5" />
                   {formatDurationShort(issue.statusSince)}
                 </Badge>
@@ -168,10 +166,7 @@ export function IssueCardBody({
             />
           )}
           {has('type') && type && (
-            <Badge
-              variant="outline"
-              className="rounded-full px-1.5 py-0.5 text-[10px] text-muted-foreground"
-            >
+            <Badge variant="outline" className={PILL}>
               <span
                 className="inline-block h-1.5 w-1.5 rounded-full"
                 style={{ backgroundColor: type.color }}
@@ -180,28 +175,19 @@ export function IssueCardBody({
             </Badge>
           )}
           {has('initiative') && initiative && (
-            <Badge
-              variant="outline"
-              className="max-w-full rounded-full px-1.5 py-0.5 text-[10px] text-muted-foreground"
-            >
+            <Badge variant="outline" className={cn(PILL, 'max-w-full')}>
               <Target className="size-2.5 shrink-0" />
               <span className="truncate">{initiative.title}</span>
             </Badge>
           )}
           {has('cycle') && cycle && (
-            <Badge
-              variant="outline"
-              className="max-w-full rounded-full px-1.5 py-0.5 text-[10px] text-muted-foreground"
-            >
+            <Badge variant="outline" className={cn(PILL, 'max-w-full')}>
               <RefreshCw className="size-2.5 shrink-0" />
               <span className="truncate">{cycle.name}</span>
             </Badge>
           )}
           {has('estimatePoints') && issue.estimatePoints != null && (
-            <Badge
-              variant="outline"
-              className="rounded-full px-1.5 py-0.5 text-[10px] text-muted-foreground"
-            >
+            <Badge variant="outline" className={PILL}>
               <Hash className="size-2.5" />
               {issue.estimatePoints}
             </Badge>

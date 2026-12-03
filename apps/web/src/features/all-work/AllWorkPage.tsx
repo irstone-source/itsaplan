@@ -86,6 +86,7 @@ export default function AllWorkPage() {
           onSettingsChange={board.changeSettings}
           onOpenIssue={setOpenIssueId}
           onAddIssue={() => {}}
+          newIssueDefaults={{}}
           readOnly
           view={board.view}
           widthScope="all-work"

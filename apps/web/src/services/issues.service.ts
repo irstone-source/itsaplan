@@ -29,7 +29,9 @@ import {
   getIssueBySeq,
   searchIssues,
   searchAllIssues,
+  listSubtree,
   updateIssue,
+  applyIssueAction,
   deleteIssue,
   moveIssue,
   archiveIssue,
@@ -152,6 +154,17 @@ export function useIssueBySeqQuery(projectKey: string | null, seq: number | null
   });
 }
 
+// Everything under the given issues, archived ones included, for a confirmation to
+// show what the action takes along. Read fresh each time a confirmation opens.
+export function useIssueSubtreeQuery(projectKey: string, ids: number[], enabled = true) {
+  return useQuery({
+    queryKey: qk.issueSubtree(projectKey, ids),
+    queryFn: () => listSubtree(projectKey, ids),
+    staleTime: 0,
+    enabled,
+  });
+}
+
 // Server-side issue search behind the command palette. Runs only when the palette
 // is open and the term is non-empty; includes archived issues (the board payload
 // never carries them). keepPreviousData holds the last list while the next query
@@ -209,7 +222,8 @@ export function useOtherProjectIssueSearch(
 export function useUpdateIssue(projectKey: string | null) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, patch }: { id: number; patch: IssuePatch }) => updateIssue(id, patch),
+    mutationFn: ({ id, patch, actionId }: { id: number; patch: IssuePatch; actionId?: number }) =>
+      actionId === undefined ? updateIssue(id, patch) : applyIssueAction(id, actionId, patch),
     onMutate: async ({ id, patch }) => {
       if (!projectKey) return {};
       const key = qk.boardIssues(projectKey);

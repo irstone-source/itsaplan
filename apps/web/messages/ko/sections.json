@@ -2,6 +2,7 @@
   "account": {
     "profile": "프로필",
     "preferences": "환경 설정",
+    "notifications": "알림",
     "accounts": "계정",
     "security": "보안",
     "api-keys": "API 키",
@@ -31,23 +32,35 @@
     },
     "general": {
       "label": "일반",
-      "description": "개인 워크스페이스, 새 프로젝트 기본값, AI 에이전트 추적 및 실행 시간 설정을 관리합니다."
+      "description": "이 인스턴스의 모든 워크스페이스에 적용되는 설정입니다."
     },
     "authentication": {
       "label": "인증",
-      "description": "이 인스턴스의 회원가입 허용 범위, 계정 인증 방법 및 로그인 공급자를 설정합니다."
+      "description": "가입할 수 있는 사람, 로그인 방법, 요청 한도."
     },
     "hotkeys": {
       "label": "키보드 단축키",
-      "description": "이 인스턴스의 모든 사용자에게 적용되는 명령별 단축키를 설정합니다. 각 사용자는 환경 설정에서 자신의 단축키를 변경할 수 있습니다."
+      "description": "모든 사용자의 기본값입니다. 각자 환경 설정에서 바꿀 수 있습니다."
     },
     "storage": {
       "label": "저장소",
       "description": "업로드할 수 있는 개별 파일 크기, 허용되는 첨부 파일 유형 및 프로젝트별 저장 용량을 설정합니다."
     },
+    "jobs": {
+      "label": "백그라운드 작업",
+      "description": "백그라운드 작업의 실행 주기와 재시도 설정입니다. 변경 사항은 재시작 없이 적용됩니다."
+    },
+    "email-templates": {
+      "label": "이메일 템플릿",
+      "description": "시스템 이메일 템플릿을 관리합니다."
+    },
     "telegram": {
       "label": "Telegram",
       "description": "사용자가 Telegram 계정을 연결할 봇과 자체 봇을 설정하지 않은 프로젝트에서 알림을 전송할 봇을 설정합니다."
+    },
+    "slack": {
+      "label": "Slack",
+      "description": "알림을 Slack 다이렉트 메시지로 보냅니다."
     },
     "email": {
       "label": "이메일 서비스 공급자",
@@ -119,6 +132,10 @@
       "label": "일정",
       "description": "AI 에이전트 작업을 정해진 일정에 따라 반복 실행합니다."
     },
+    "workflows": {
+      "label": "워크플로",
+      "description": "에이전트끼리 작업을 넘겨줍니다."
+    },
     "webhooks": {
       "label": "웹훅",
       "description": "프로젝트 이벤트를 외부 URL로 전송하고 웹훅별 시크릿으로 서명합니다."
@@ -129,19 +146,15 @@
     },
     "git": {
       "label": "저장소",
-      "description": "GitHub, GitLab, Gitea, Forgejo 또는 Bitbucket에서 Pull Request가 병합되면 연결된 이슈를 종료합니다."
+      "description": "Pull Request가 병합되면 이슈를 닫고, 저장소 이슈를 보드와 동기화합니다."
     },
     "import-export": {
       "label": "가져오기/내보내기",
-      "description": "셀프 호스팅 Plane 인스턴스에서 이슈, 댓글 및 라벨을 가져오거나 이 프로젝트의 데이터를 JSON으로 내보냅니다."
+      "description": "다른 트래커에서 이슈를 가져오거나 이 프로젝트의 데이터를 JSON으로 내보냅니다."
     },
     "ai-agents": {
       "label": "AI 에이전트",
       "description": "이 프로젝트에서 작업하는 AI 에이전트를 관리합니다."
-    },
-    "queue": {
-      "label": "에이전트 실행",
-      "description": "프로젝트의 내부·외부 에이전트 실행: 진행 중, 대기 중, 지난 실행."
     }
   },
   "previews": {
@@ -230,6 +243,26 @@
       "preview": "미리 보기",
       "name": "이름",
       "email": "이메일"
+    },
+    "workflows": {
+      "steps": "단계",
+      "sendBack": "되돌려 보내기",
+      "runs": "실행 기록",
+      "runningNow": "실행 중",
+      "history": "기록",
+      "costSoFar": "현재까지 비용",
+      "tokensSoFar": "현재까지 토큰",
+      "agentRuns": "에이전트 실행",
+      "tokens": "토큰",
+      "cost": "비용",
+      "took": "소요 시간",
+      "got": "받은 내용",
+      "returned": "반환한 내용",
+      "task": "작업",
+      "notes": "되돌려 보내기 메모",
+      "done": "완료",
+      "round": "라운드",
+      "fullLog": "전체 로그"
     },
     "portal": {
       "title": "포털",

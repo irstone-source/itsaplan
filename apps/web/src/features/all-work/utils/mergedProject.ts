@@ -135,6 +135,7 @@ export function mergeProjects(work: ProjectWork[]): MergedBoard {
       issueTemplates: [],
       viewer: { role: 'member', teamRole: null, via: 'member' },
       permissions: {} as Permissions,
+      sharingEnabled: false,
       issues,
       plannedCycles: [],
     },

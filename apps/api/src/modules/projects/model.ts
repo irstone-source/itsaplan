@@ -18,7 +18,6 @@ export const PROJECT_DESCRIPTION_LIMIT = 2000;
 
 const projectKey = t.String({
   pattern: PROJECT_KEY_PATTERN,
-  description: 'Upper-case letters and digits, starting with a letter, up to 10 characters.',
 });
 
 const projectBody = t.Object({
@@ -34,18 +33,12 @@ const projectBody = t.Object({
 export const createProjectBody = t.Composite([
   projectBody,
   t.Object({
-    preset: t.Optional(
-      t.Union(
-        ISSUE_TYPE_PRESET_KEYS.map((k) => t.Literal(k)),
-        { description: `Issue-type preset: ${ISSUE_TYPE_PRESET_KEYS.join(', ')}.` },
-      ),
-    ),
+    preset: t.Optional(t.Union(ISSUE_TYPE_PRESET_KEYS.map((k) => t.Literal(k)))),
     templateId: t.Optional(
       t.Integer({
         description:
-          'A project template open to the team (list_project_templates) to create the ' +
-          'project from. The project then starts with what the template holds, and preset ' +
-          'is not used.',
+          'Template from list_project_templates to ' +
+          'create the project from. preset is then ignored.',
       }),
     ),
   }),
@@ -91,21 +84,21 @@ export const updateProjectPreferencesBody = t.Object(
 
 const projectSearch = t.Optional(
   t.String({
-    description: 'Case-insensitive literal substring of the project key, name, or description.',
+    description: 'Case-insensitive text in the project key, name or description.',
   }),
 );
 const projectSort = t.Optional(
   t.UnionEnum(['key', 'name', 'created', 'activity'], {
     description:
-      'Sort by key (default), name, newest creation, or newest work-item activity/comment. ' +
-      'Activity puts projects without activity last. Ties are ordered by key.',
+      "'created' and 'activity' sort newest first. 'activity' " +
+      'puts projects with no activity last. Ties sort by key.',
   }),
 );
 const projectTeamId = t.Optional(
   t.Numeric({
     minimum: 1,
     multipleOf: 1,
-    description: 'Limit results to projects in this team that you belong to.',
+    description: 'Only projects of this team.',
   }),
 );
 
@@ -114,7 +107,7 @@ export const listProjectsQuery = t.Object({
   sort: projectSort,
   teamId: projectTeamId,
   permissions: t.Optional(
-    t.String({ description: "'true' to include the caller's permission matrix per project." }),
+    t.String({ description: "'true' adds your permission matrix to each project." }),
   ),
 });
 
@@ -217,6 +210,9 @@ const AssigneeCandidateResponse = t.Object({
   restrictedToUserId: t.Nullable(t.String()),
   respondsToMention: t.Nullable(t.Boolean()),
   canReadWorkItems: t.Boolean(),
+  // False for a deactivated account: it holds the issues it had, but is not offered
+  // for new assignments and the API refuses it as a new assignee.
+  canAssign: t.Boolean(),
 });
 
 // The caller's own role in a project (from MemberContext in members/service). The
@@ -251,6 +247,11 @@ export const ProjectBoardResponse = t.Object({
   viewer: ViewerResponse,
   // The caller's resolved permission matrix (owners get every flag).
   permissions: PermissionMatrixSchema,
+  sharingEnabled: t.Boolean({
+    description:
+      'Whether this project may have public links. Off, its links are closed and a new one ' +
+      'is refused.',
+  }),
 });
 
 // Which optional sections the project shows (ProjectFeatures from the service).

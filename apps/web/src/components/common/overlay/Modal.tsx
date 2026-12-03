@@ -48,6 +48,7 @@ export default function Modal({
   onOpenAutoFocus,
   children,
   wide = false,
+  flush = false,
   fullscreen = false,
   onToggleFullscreen,
   className,
@@ -70,6 +71,9 @@ export default function Modal({
   onOpenAutoFocus?: (event: Event) => void;
   children: ReactNode;
   wide?: boolean | 'xl';
+  // The body runs edge to edge, so dividers between its parts span the dialog. Only
+  // the header keeps the padding; the caller pads its own parts.
+  flush?: boolean;
   // On the dialog itself, for a caller that has to adjust its padding.
   className?: string;
   // Controlled by the caller: in fullscreen the content is a flex column, so the
@@ -93,15 +97,16 @@ export default function Modal({
           // max-width switch to/from `auto`/`none` and do not interpolate.
           'transition-none',
           fullscreen
-            ? 'top-0 left-0 flex h-screen w-screen max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden rounded-none border-0 sm:max-w-none'
+            ? 'top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden rounded-none border-0 sm:max-w-none'
             : // A flex column, not the grid DialogContent defaults to: an auto grid
               // row keeps its content height under a capped container, so the body
               // never shrinks and never scrolls.
               cn('flex max-h-[85vh] flex-col overflow-hidden', MAX_WIDTH[`${wide}`]),
+          flush && 'gap-0 p-0',
           className,
         )}
       >
-        <DialogHeader>
+        <DialogHeader className={cn(flush && 'px-6 pt-6 pb-4')}>
           <DialogTitle className="flex items-center gap-2">
             {scope && (
               <>

@@ -52,7 +52,7 @@ if (fakeStore) {
           headers: { 'content-type': 'application/xml' },
         });
       }
-      return new Response(object.body, {
+      return new Response(new Uint8Array(object.body), {
         headers: {
           'content-type': object.type,
           'content-length': String(object.body.length),

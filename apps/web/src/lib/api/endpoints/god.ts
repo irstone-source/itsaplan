@@ -1,4 +1,5 @@
 import { request } from '@/lib/api/core/client';
+import type { SlackApp, SlackAppPatch } from '@/lib/api/endpoints/slack';
 import type { MemberRole } from '@/lib/api/endpoints/members';
 import type { TeamRole } from '@/lib/api/endpoints/teams';
 import type { NotificationEncryption } from '@/lib/api/endpoints/notificationSettings';
@@ -28,6 +29,11 @@ export interface InstanceAuthSettings {
   inviteSearch: boolean;
   // The domains a new account's address must be at; empty admits any address.
   allowedEmailDomains: string[];
+  // Requests one client address may send: sign-in per 10 seconds, account emails and
+  // sign-in links per minute.
+  signInRateLimit: number;
+  emailRateLimit: number;
+  magicLinkRateLimit: number;
   hasEmailProvider: boolean;
   // Whether Google or the OIDC provider can run. Password sign-in may only be turned
   // off while one of them can.
@@ -44,6 +50,9 @@ export interface InstanceAuthSettingsPatch {
   inviteTtlDays?: number;
   inviteSearch?: boolean;
   allowedEmailDomains?: string[];
+  signInRateLimit?: number;
+  emailRateLimit?: number;
+  magicLinkRateLimit?: number;
 }
 
 // 'microsoft365' signs in to smtp.office365.com as an app registration (OAuth) instead
@@ -144,6 +153,16 @@ export interface InstanceTelegramSettings {
 export interface InstanceTelegramSettingsPatch {
   enabled?: boolean;
   botToken?: string;
+}
+
+// The instance Slack app: what every workspace's projects send Slack notifications
+// through unless a workspace set an app of its own.
+export interface InstanceSlackSettings extends SlackApp {
+  enabled: boolean;
+}
+
+export interface InstanceSlackSettingsPatch extends SlackAppPatch {
+  enabled?: boolean;
 }
 
 // One account in the instance user directory. `role` is the global better-auth role
@@ -267,6 +286,81 @@ export const testInstanceEmailSettings = (patch: InstanceEmailSettingsPatch) =>
     body: JSON.stringify(patch),
   });
 
+export interface EmailText {
+  subject: string;
+  body: string;
+  button: string;
+}
+
+export interface EmailLayout {
+  html: string;
+  css: string;
+}
+
+export interface EmailTemplateEntry {
+  key: string;
+  group: string;
+  variables: string[];
+  hasLink: boolean;
+  defaults: Record<string, EmailText>;
+  edits: Record<string, EmailText>;
+}
+
+export interface EmailTemplatesSettings {
+  templates: EmailTemplateEntry[];
+  layout: EmailLayout;
+  defaultLayout: EmailLayout;
+  placeholders: { name: string; required: boolean }[];
+  canSend: boolean;
+}
+
+export interface EmailTemplatesBody {
+  edits: Record<string, Record<string, EmailText>>;
+  layout: EmailLayout | null;
+}
+
+export interface EmailDraft {
+  key: string;
+  locale: string;
+  text: EmailText;
+  layout: EmailLayout;
+}
+
+export interface EmailPreview {
+  subject: string;
+  text: string;
+  html: string;
+  from: string | null;
+}
+
+export const getEmailTemplates = () => request<EmailTemplatesSettings>('/god/email-templates');
+
+export const updateEmailTemplates = (body: EmailTemplatesBody) =>
+  request<EmailTemplatesSettings>('/god/email-templates', {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+
+export const previewEmailDraft = (draft: EmailDraft) =>
+  request<EmailPreview>('/god/email-templates/preview', {
+    method: 'POST',
+    body: JSON.stringify(draft),
+  });
+
+export const testEmailDraft = (draft: EmailDraft) =>
+  request<InstanceEmailTestResult>('/god/email-templates/test', {
+    method: 'POST',
+    body: JSON.stringify(draft),
+  });
+
+export const getInstanceSlackSettings = () => request<InstanceSlackSettings>('/god/slack-settings');
+
+export const updateInstanceSlackSettings = (patch: InstanceSlackSettingsPatch) =>
+  request<InstanceSlackSettings>('/god/slack-settings', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  });
+
 export const getInstanceTelegramSettings = () =>
   request<InstanceTelegramSettings>('/god/telegram-settings');
 
@@ -300,12 +394,55 @@ export interface AgentSettings {
   maxRunSeconds: number;
   // Runs of internal agents in flight at once across the instance. 0 sets no limit.
   maxConcurrentRuns: number;
+  // Characters of an agent's answer that are saved. 0 sets no limit.
+  maxAnswerChars: number;
 }
 
 export const getInstanceAgentSettings = () => request<AgentSettings>('/god/agent-settings');
 
 export const updateInstanceAgentSettings = (body: Partial<AgentSettings>) =>
   request<AgentSettings>('/god/agent-settings', {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+
+// Whether public links work on this instance.
+export interface SharingSettings {
+  enabled: boolean;
+}
+
+export const getInstanceSharingSettings = () => request<SharingSettings>('/god/sharing-settings');
+
+export const updateInstanceSharingSettings = (body: SharingSettings) =>
+  request<SharingSettings>('/god/sharing-settings', {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+
+// Who may read the API docs, in the app and at the api's /docs and /api/auth/reference.
+export type ApiDocsAudience = 'nobody' | 'god' | 'everyone';
+
+export interface ApiDocsSettings {
+  audience: ApiDocsAudience;
+}
+
+export const getInstanceApiDocsSettings = () => request<ApiDocsSettings>('/god/api-docs-settings');
+
+export const updateInstanceApiDocsSettings = (body: ApiDocsSettings) =>
+  request<ApiDocsSettings>('/god/api-docs-settings', {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+
+export interface ApiKeySettings {
+  // 0 sets no limit.
+  requestsPerMinute: number;
+}
+
+export const getInstanceApiKeySettings = () => request<ApiKeySettings>('/god/api-key-settings');
+
+export const updateInstanceApiKeySettings = (body: ApiKeySettings) =>
+  request<ApiKeySettings>('/god/api-key-settings', {
     method: 'PUT',
     body: JSON.stringify(body),
   });
@@ -327,6 +464,46 @@ export const getInstanceStorageSettings = () => request<StorageSettings>('/god/s
 
 export const updateInstanceStorageSettings = (patch: StorageSettingsPatch) =>
   request<StorageSettings>('/god/storage-settings', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  });
+
+// How the background jobs of the api, the worker and the bot run. Each job reads them on
+// its next pass, so a change applies without a restart.
+export interface JobSettings {
+  webhooks: {
+    // Also paces notification deliveries: the worker sends both on one pass.
+    pollIntervalMs: number;
+    batchSize: number;
+    timeoutMs: number;
+    maxAttempts: number;
+    disableThreshold: number;
+    leaseSeconds: number;
+    retentionDays: number;
+    cleanupIntervalMinutes: number;
+  };
+  notifications: { batchSize: number; maxAttempts: number; leaseSeconds: number };
+  imports: { pollIntervalMs: number };
+  agentRuns: { pollIntervalMs: number; maxAttempts: number; leaseSeconds: number };
+  agentChat: {
+    leaseSeconds: number;
+    maxAttempts: number;
+    claimWaitMs: number;
+    claimPollMs: number;
+    streamPollMs: number;
+    historyMessages: number;
+  };
+  agentInvocations: { pollIntervalMs: number; timeoutMs: number };
+  sweeps: { autoArchiveMinutes: number; tracePruneMinutes: number; shareExpiryMinutes: number };
+  bot: { configPollIntervalMs: number };
+}
+
+export type JobSettingsPatch = { [G in keyof JobSettings]?: Partial<JobSettings[G]> };
+
+export const getInstanceJobSettings = () => request<JobSettings>('/god/job-settings');
+
+export const updateInstanceJobSettings = (patch: JobSettingsPatch) =>
+  request<JobSettings>('/god/job-settings', {
     method: 'PUT',
     body: JSON.stringify(patch),
   });

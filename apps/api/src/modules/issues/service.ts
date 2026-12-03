@@ -18,6 +18,10 @@ import {
   cycle,
   team,
   issueLink,
+  MAX_SUBTASK_DEPTH,
+  lockIssueTree,
+  parentLinkProblem,
+  type DbExecutor,
 } from '@repo/db';
 import { alias } from 'drizzle-orm/pg-core';
 import {
@@ -52,9 +56,11 @@ import {
 import {
   recordActivity,
   recordActivityEntries,
+  textSide,
   logIssueUpdate,
   labelNames,
   actorId,
+  isOutsideAuthor,
   type ActivityActor,
   userName,
   rowSide,
@@ -75,11 +81,17 @@ import {
 } from '#modules/agents/core/service';
 import { getInitiativeProjectId } from '#modules/initiatives/service';
 import { cycleStatus, getCycleRef, type CycleStatus } from '#modules/cycles/service';
-import { getMembership } from '#modules/members/service';
+import {
+  assertAssignmentEligibility,
+  getAssignmentEligibility,
+  getMembership,
+} from '#modules/members/service';
 import { enqueueAgentRun } from '#modules/agents/core/run-queue';
+import { runOrigin } from '#modules/agents/core/run-initiator';
 import { deleteThreadsWhere } from '#modules/agents/core/runtime/memory';
 import { queueStatusRuns } from '#modules/agents/schedules/issue-runs';
 import { applySubtaskAutomation } from './automation';
+import { pushLinkedIssueState } from '#modules/git/issue-sync';
 import { assertWipLimit, columnAutoAssignee, wipLimitBreach } from '#modules/columns/service';
 
 // Data access for issues and their per-issue data: labels, custom field values,
@@ -121,8 +133,7 @@ export interface IssueRow {
   assigneeUserId: string | null;
   delegateUserId: string | null;
   columnId: number;
-  // The issue this one is a subtask of, or null when it stands on its own. One
-  // level deep: an issue with a parent cannot itself have subtasks.
+  // The issue this one is a subtask of, or null when it stands on its own.
   parentId: number | null;
   title: string;
   description: string;
@@ -240,7 +251,9 @@ export async function listIssues(project: ProjectRow): Promise<IssueRow[]> {
     .select()
     .from(issue)
     .where(and(eq(issue.projectId, project.id), isNull(issue.archivedAt)))
-    .orderBy(issue.columnId, issue.position);
+    // Cards share a position after a move between columns; id keeps them in one order,
+    // the same one list_issues gives for sort=position.
+    .orderBy(issue.columnId, issue.position, issue.id);
   const issues = rows.map((row) => mapIssue(row, project.key));
   await attachDetails(issues, { fieldValues: true, ids: projectIssueIds(project.id, false) });
   return issues;
@@ -269,6 +282,7 @@ export interface IssueSearchHit {
   identifier: string;
   title: string;
   columnId: number;
+  position: number;
   typeId: number | null;
   initiativeId: number | null;
   cycleId: number | null;
@@ -358,6 +372,31 @@ function hitOrder(numberMatch: SQL | undefined): SQL[] {
   return numberMatch ? [sql`case when ${numberMatch} then 0 else 1 end`, recent] : [recent];
 }
 
+interface IssueOrder {
+  sort?: 'position' | 'updated' | 'created' | 'dueDate' | 'priority';
+  dir?: 'asc' | 'desc';
+}
+
+// An unset or unknown priority ranks null, so it comes last in both directions.
+const priorityRank = sql`case ${issue.priority}
+  when 'urgent' then 0 when 'high' then 1 when 'medium' then 2 when 'low' then 3 end`;
+
+const sortValues = {
+  position: issue.position,
+  updated: issue.updatedAt,
+  created: issue.createdAt,
+  dueDate: issue.dueDate,
+  priority: priorityRank,
+};
+
+// id breaks ties in the same direction, so position asc matches the board and desc is its
+// exact reverse.
+function listOrder({ sort, dir }: IssueOrder, fallback: SQL[]): SQL[] {
+  if (!sort) return fallback;
+  const direction = dir === 'desc' ? sql`desc` : sql`asc`;
+  return [sql`${sortValues[sort]} ${direction} nulls last`, sql`${issue.id} ${direction}`];
+}
+
 const hitColumns = {
   id: issue.id,
   sequenceNumber: issue.sequenceNumber,
@@ -368,6 +407,7 @@ const hitColumns = {
   assigneeUserId: issue.assigneeUserId,
   delegateUserId: issue.delegateUserId,
   columnId: issue.columnId,
+  position: issue.position,
   title: issue.title,
   priority: issue.priority,
   dueDate: issue.dueDate,
@@ -487,12 +527,13 @@ function fieldConds(filters: FieldFilters): SQL[] {
 // issues to the result (search always sets it; list defaults to active only).
 export async function searchIssues(
   project: ProjectRow,
-  filters: IssueQuery & {
-    createdFrom?: Date;
-    createdTo?: Date;
-    updatedFrom?: Date;
-    updatedTo?: Date;
-  },
+  filters: IssueQuery &
+    IssueOrder & {
+      createdFrom?: Date;
+      createdTo?: Date;
+      updatedFrom?: Date;
+      updatedTo?: Date;
+    },
   opts: { includeArchived?: boolean } = {},
 ): Promise<IssueSearchHit[]> {
   const conds: SQL[] = [eq(issue.projectId, project.id)];
@@ -565,7 +606,7 @@ export async function searchIssues(
     .select(hitColumns)
     .from(issue)
     .where(and(...conds))
-    .orderBy(...hitOrder(numberMatch));
+    .orderBy(...listOrder(filters, hitOrder(numberMatch)));
   const rows = filters.limit !== undefined ? await base.limit(filters.limit) : await base;
 
   const hits = rows.map((r) => toHit(r, project.key));
@@ -657,16 +698,18 @@ export const ISSUE_STATE_TYPES = [
 ] as const;
 export type IssueStateType = (typeof ISSUE_STATE_TYPES)[number];
 
-// The filtered list over the given projects, most recently updated first. The ids it
-// takes (cycles, parents) are global, so they need no project to resolve against.
+// The filtered list over the given projects, most recently updated first unless a sort
+// is chosen. The ids it takes (cycles, parents) are global, so they need no project to
+// resolve against.
 export async function listIssuesInProjects(
   projectIds: number[],
-  filters: FieldFilters & {
-    cycleIds?: number[];
-    parentIds?: number[];
-    stateTypes?: IssueStateType[];
-    limit: number;
-  },
+  filters: FieldFilters &
+    IssueOrder & {
+      cycleIds?: number[];
+      parentIds?: number[];
+      stateTypes?: IssueStateType[];
+      limit: number;
+    },
   opts: { includeArchived?: boolean } = {},
 ): Promise<CrossProjectIssueHit[]> {
   if (!projectIds.length) return [];
@@ -690,7 +733,7 @@ export async function listIssuesInProjects(
     .innerJoin(projectTable, eq(projectTable.id, issue.projectId))
     .innerJoin(team, eq(team.id, projectTable.teamId))
     .where(and(...conds))
-    .orderBy(...hitOrder(undefined))
+    .orderBy(...listOrder(filters, hitOrder(undefined)))
     .limit(filters.limit);
   const hits = rows.map(toCrossProjectHit);
   await attachLabels(hits);
@@ -1013,21 +1056,23 @@ export interface NewIssueInput {
   labelIds?: number[];
 }
 
-// Enforces that assignee holds a project member and delegate holds an agent of the
-// same project. Only checks the fields present in the patch, and only when set to a
-// non-null value (clearing a field is always allowed). Throws 400 otherwise.
-async function assertAssignments(
+// Explicit edits can keep an existing assignee. Imports omit unavailable assignments.
+async function resolveIssueAssignee(
   projectId: number,
-  patch: { assigneeUserId?: string | null; delegateUserId?: string | null },
-): Promise<void> {
-  if (patch.assigneeUserId) {
-    const role = await getMembership(projectId, patch.assigneeUserId);
-    if (!role) throw new HttpError(400, 'Assignee must be a project member');
-  }
-  if (patch.delegateUserId) {
-    if (!(await isProjectAgent(projectId, patch.delegateUserId)))
-      throw new HttpError(400, 'Delegate must be an agent of this project');
-  }
+  assigneeUserId: string | null | undefined,
+  currentAssigneeUserId?: string | null,
+  skipUnavailable = false,
+): Promise<string | null | undefined> {
+  if (!assigneeUserId) return assigneeUserId;
+  const eligibility = await getAssignmentEligibility(projectId, assigneeUserId);
+  if (skipUnavailable && eligibility !== 'assignable') return undefined;
+  assertAssignmentEligibility(eligibility, assigneeUserId === currentAssigneeUserId);
+  return assigneeUserId;
+}
+
+async function assertDelegate(projectId: number, userId?: string | null): Promise<void> {
+  if (userId && !(await isProjectAgent(projectId, userId)))
+    throw new HttpError(400, 'Delegate must be an agent of this project');
 }
 
 // Enforces that a linked initiative belongs to the same project. Only checks when
@@ -1075,7 +1120,7 @@ async function assertColumn(projectId: number, columnId: number | undefined): Pr
 
 // Enforces that an issue type belongs to the issue's project. Only checks when set
 // to a non-null value (clearing the type is always allowed). Throws 400 otherwise.
-async function assertIssueType(
+export async function assertIssueType(
   projectId: number,
   typeId: number | null | undefined,
 ): Promise<void> {
@@ -1087,11 +1132,9 @@ async function assertIssueType(
   if (rows.length === 0) throw new HttpError(400, 'Issue type must belong to this project');
 }
 
-// Enforces the rules a parent link has to hold: both issues in the same project,
-// no issue its own parent, and one level of nesting — the parent may not be a
-// subtask itself, and an issue that already has subtasks may not become one.
-// issueId is null when the issue is being created (it has no subtasks yet).
-// Throws 400 otherwise; clearing the parent is always allowed.
+// Enforces that a parent link stays inside one project and that no issue is its own
+// parent. The tree rules are in assertTreeLink. Throws 400 otherwise; clearing the
+// parent is always allowed.
 async function assertParent(
   projectId: number,
   issueId: number | null,
@@ -1101,31 +1144,32 @@ async function assertParent(
   await assertProjectFeature(projectId, 'subtasks');
   if (parentId === issueId) throw new HttpError(400, 'An issue cannot be its own parent');
   const rows = await db
-    .select({ projectId: issue.projectId, parentId: issue.parentId })
+    .select({ projectId: issue.projectId })
     .from(issue)
     .where(eq(issue.id, parentId));
   if (rows.length === 0 || rows[0].projectId !== projectId)
     throw new HttpError(400, 'Parent must belong to this project');
-  if (rows[0].parentId !== null)
-    throw new HttpError(400, 'A subtask cannot be the parent of another issue');
-  if (issueId !== null && (await hasSubtasks(issueId)))
-    throw new HttpError(400, 'An issue with subtasks cannot become a subtask');
 }
 
-// Whether the issue has subtasks, archived ones included: they stay attached to it
-// and are restored as subtasks.
-async function hasSubtasks(issueId: number): Promise<boolean> {
-  const rows = await db
-    .select({ id: issue.id })
-    .from(issue)
-    .where(eq(issue.parentId, issueId))
-    .limit(1);
-  return rows.length > 0;
+// Rejects a link that puts the issue under one of its own subtasks, or the issue
+// with its subtasks past MAX_SUBTASK_DEPTH. issueId is null for an issue being
+// created. Throws 400.
+export async function assertTreeLink(
+  issueId: number | null,
+  parentId: number | null | undefined,
+  executor: DbExecutor = db,
+): Promise<void> {
+  if (parentId == null) return;
+  const problem = await parentLinkProblem(issueId, parentId, executor);
+  if (problem === 'cycle')
+    throw new HttpError(400, 'An issue cannot become a subtask of its own subtask');
+  if (problem === 'depth')
+    throw new HttpError(400, `Subtasks can be nested at most ${MAX_SUBTASK_DEPTH} levels deep`);
 }
 
 // Enforces that every label belongs to the issue's project — the issue_label
 // foreign key only requires the label to exist somewhere. Throws 400 otherwise.
-async function assertIssueLabels(projectId: number, labelIds?: number[]): Promise<void> {
+export async function assertIssueLabels(projectId: number, labelIds?: number[]): Promise<void> {
   const ids = [...new Set(labelIds ?? [])];
   if (ids.length === 0) return;
   const rows = await db
@@ -1148,22 +1192,36 @@ function assertDateOrder(startDate?: string | null, dueDate?: string | null) {
 export async function createIssue(
   project: ProjectRow,
   input: NewIssueInput,
-  actorUserId?: string | null,
+  actor?: ActivityActor,
+  opts?: { skipUnavailableAssignee?: boolean; skipWipLimit?: boolean; skipStatusRuns?: boolean },
 ): Promise<IssueRow> {
-  await assertAssignments(project.id, input);
+  const actorUserId = actorId(actor);
+  const requestedAssignee = await resolveIssueAssignee(
+    project.id,
+    input.assigneeUserId,
+    undefined,
+    opts?.skipUnavailableAssignee,
+  );
+  await assertDelegate(project.id, input.delegateUserId);
   await assertInitiative(project.id, input.initiativeId);
   await assertCycle(project.id, input.cycleId);
   await assertColumn(project.id, input.columnId);
-  await assertWipLimit(input.columnId);
+  if (!opts?.skipWipLimit) await assertWipLimit(input.columnId);
   await assertIssueType(project.id, input.typeId);
   await assertParent(project.id, null, input.parentId);
   assertDateOrder(input.startDate, input.dueDate);
   // Also checked by setIssueLabels below, but here it fails before the issue exists.
   await assertIssueLabels(project.id, input.labelIds);
-  // An issue created in a column enters it the same way a moved one does, so the
-  // column's auto-assignee applies. An assignee sent with the create wins over it.
-  const assigneeUserId = input.assigneeUserId ?? (await columnAutoAssignee(input.columnId));
+  // A named but unresolved import assignee stays unassigned. Blank cells use the column default.
+  const hasImportAssignee = opts?.skipUnavailableAssignee && input.assigneeUserId !== undefined;
+  const assigneeUserId =
+    requestedAssignee ??
+    (hasImportAssignee ? null : await columnAutoAssignee(project.id, input.columnId));
   const { id: issueId, createdAt } = await db.transaction(async (tx) => {
+    if (input.parentId != null) {
+      await lockIssueTree(tx, project.id);
+      await assertTreeLink(null, input.parentId, tx);
+    }
     const [seqRow] = await tx
       .update(projectTable)
       .set({ nextSequence: sql`next_sequence + 1` })
@@ -1197,28 +1255,43 @@ export async function createIssue(
         position: Number(posRow.pos),
       })
       .returning({ id: issue.id, createdAt: issue.createdAt });
+    // The entry holds the text as filed, so the change log shows who wrote a field
+    // that was never edited.
+    await recordActivityEntries(
+      [
+        {
+          issueId: row.id,
+          event: {
+            action: 'created',
+            title: textSide(input.title),
+            description: textSide(input.description ?? ''),
+          },
+        },
+      ],
+      actor,
+      tx,
+    );
     return row;
   });
 
   // The first stretch of the status history starts when the issue does, so the
   // entries of its creation fall inside it.
   await recordStatusChange([issueId], input.columnId, createdAt);
-  await recordActivity(issueId, [{ action: 'created' }], actorUserId);
   if (input.cycleId != null) await recordCycleChange(issueId, null, input.cycleId);
-  if (input.parentId != null) await recordParentChange(issueId, null, input.parentId, actorUserId);
+  if (input.parentId != null) await recordParentChange(issueId, null, input.parentId, actor);
   // Suppress the label_changed event on creation — the initial labels are part of
   // the issue.created payload, so a separate change event would be redundant.
   if (input.labelIds?.length)
-    await setIssueLabels(project.id, issueId, input.labelIds, actorUserId, false);
+    await setIssueLabels(project.id, issueId, input.labelIds, actor, false);
   const created = (await getIssue(issueId))!;
   // The author follows what they filed; the assignee is subscribed by the
   // assignment notification below, the same as a later assignment does.
   await autoWatchIssue(project.id, issueId, [actorUserId]);
-  await emitIssueEvent('issue.created', created, actorUserId);
+  await emitIssueEvent('issue.created', created, actor);
   // An issue created already delegated to an agent enqueues a run, the same as
   // delegating one later does.
-  await enqueueDelegateRun(created, actorUserId);
-  await queueStatusRuns([issueId], input.columnId, actorUserId);
+  await enqueueDelegateRun(created, actor);
+  if (!opts?.skipStatusRuns) await queueStatusRuns([issueId], input.columnId, actorUserId);
   // An issue created already assigned to a member notifies them, the same as
   // assigning one later does.
   if (created.assigneeUserId) {
@@ -1231,14 +1304,15 @@ export async function createIssue(
   }
   // A description written on creation reaches the people it mentions, the same as
   // one written into an existing issue does.
-  await notifyTextMentions({
-    projectId: project.id,
-    issueId,
-    actorUserId: actorUserId ?? null,
-    sourceActivityId: null,
-    before: '',
-    after: created.description,
-  });
+  if (!isOutsideAuthor(actor))
+    await notifyTextMentions({
+      projectId: project.id,
+      issueId,
+      actorUserId: actorUserId ?? null,
+      sourceActivityId: null,
+      before: '',
+      after: created.description,
+    });
   return created;
 }
 
@@ -1320,7 +1394,7 @@ export async function updateIssue(
   id: number,
   patch: IssuePatch,
   actor?: ActivityActor,
-  opts?: { onlyIfColumnId?: number; skipIfColumnFull?: boolean },
+  opts?: { onlyIfColumnId?: number; skipIfColumnFull?: boolean; skipAutoAssignee?: boolean },
 ): Promise<IssueRow | null> {
   const before = await loadSnapshot(id);
   if (!before) return null;
@@ -1331,7 +1405,12 @@ export async function updateIssue(
     patch.startDate !== undefined ? patch.startDate : before.startDate,
     patch.dueDate !== undefined ? patch.dueDate : before.dueDate,
   );
-  await assertAssignments(before.projectId, patch);
+  const requestedAssignee = await resolveIssueAssignee(
+    before.projectId,
+    patch.assigneeUserId,
+    before.assigneeUserId,
+  );
+  await assertDelegate(before.projectId, patch.delegateUserId);
   await assertInitiative(before.projectId, patch.initiativeId);
   await assertCycle(before.projectId, patch.cycleId, before.cycleId);
   await assertColumn(before.projectId, patch.columnId);
@@ -1347,10 +1426,10 @@ export async function updateIssue(
   await assertIssueType(before.projectId, patch.typeId);
   await assertParent(before.projectId, id, patch.parentId);
 
-  // An assignee sent with the same move wins over the column's auto-assignee.
+  // Saved actions resolve automatic assignment before checking the confirmed effect.
   const autoAssignee =
-    movedToColumnId !== null && patch.assigneeUserId === undefined
-      ? await columnAutoAssignee(movedToColumnId)
+    !opts?.skipAutoAssignee && movedToColumnId !== null && patch.assigneeUserId === undefined
+      ? await columnAutoAssignee(before.projectId, movedToColumnId)
       : null;
 
   const set: Partial<typeof issue.$inferInsert> = {};
@@ -1360,7 +1439,7 @@ export async function updateIssue(
   if (patch.parentId !== undefined) set.parentId = patch.parentId;
   if (patch.initiativeId !== undefined) set.initiativeId = patch.initiativeId;
   if (patch.cycleId !== undefined) set.cycleId = patch.cycleId;
-  if (patch.assigneeUserId !== undefined) set.assigneeUserId = patch.assigneeUserId;
+  if (requestedAssignee !== undefined) set.assigneeUserId = requestedAssignee;
   else if (autoAssignee) set.assigneeUserId = autoAssignee;
   if (patch.delegateUserId !== undefined) set.delegateUserId = patch.delegateUserId;
   if (patch.title !== undefined) set.title = patch.title;
@@ -1380,7 +1459,13 @@ export async function updateIssue(
       opts?.onlyIfColumnId == null
         ? eq(issue.id, id)
         : and(eq(issue.id, id), eq(issue.columnId, opts.onlyIfColumnId));
-    const updated = await db.update(issue).set(set).where(guard).returning({ id: issue.id });
+    const updated = await db.transaction(async (tx) => {
+      if (patch.parentId != null) {
+        await lockIssueTree(tx, before.projectId);
+        await assertTreeLink(id, patch.parentId, tx);
+      }
+      return tx.update(issue).set(set).where(guard).returning({ id: issue.id });
+    });
     if (updated.length === 0) return getIssue(id);
   }
   const after = await getIssue(id);
@@ -1402,6 +1487,7 @@ export async function updateIssue(
         await emitIssueEvent('issue.state_changed', after, actor);
         await queueStatusRuns([id], after.columnId, actorId(actor));
         await applySubtaskAutomation(after, actor);
+        await pushLinkedIssueState(id, after.columnId);
       }
     }
   }
@@ -1422,6 +1508,7 @@ async function enqueueDelegateRun(after: IssueRow, actor?: ActivityActor): Promi
     projectId: after.projectId,
     issueId: after.id,
     sourceActivityId: null,
+    ...(await runOrigin(actorId(actor))),
     prompt: `Work item ${after.identifier}: "${after.title}" has been delegated to you. Review it and take the appropriate next step.`,
     delaySeconds: agent.delegationDelaySec,
   });
@@ -1461,7 +1548,7 @@ export async function setIssueLabels(
   projectId: number,
   issueId: number,
   labelIds: number[],
-  actorUserId?: string | null,
+  actor?: ActivityActor,
   emitEvent = true,
 ): Promise<void> {
   await assertIssueLabels(projectId, labelIds);
@@ -1498,13 +1585,13 @@ export async function setIssueLabels(
     events.push({ action: 'label_add', to: rowSide(names.get(labelId), labelId) });
   for (const labelId of removed)
     events.push({ action: 'label_remove', from: rowSide(names.get(labelId), labelId) });
-  await recordActivity(issueId, events, actorUserId);
+  await recordActivity(issueId, events, actor);
 
   if (emitEvent && (added.length > 0 || removed.length > 0)) {
     const issueRow = await getIssue(issueId);
     if (issueRow) {
       const named = (ids: number[]) => ids.map((id) => ({ id, name: names.get(id) ?? null }));
-      await emitIssueEvent('issue.label_changed', issueRow, actorUserId, {
+      await emitIssueEvent('issue.label_changed', issueRow, actor, {
         labelChange: { added: named(added), removed: named(removed) },
       });
     }
@@ -1574,6 +1661,26 @@ export async function bulkUpdateIssues(
     await assertColumn(projectId, patch.columnId);
     const incoming = await countEnteringColumn(valid, patch.columnId);
     if (incoming > 0) await assertWipLimit(patch.columnId, incoming);
+  }
+  // Same reason as the WIP check: an inactive assignee that only some of the issues
+  // already hold would refuse the rest after the first ones were written.
+  const eligibility =
+    patch.assigneeUserId && valid.length > 0
+      ? await getAssignmentEligibility(projectId, patch.assigneeUserId)
+      : 'assignable';
+  if (patch.assigneeUserId && eligibility === 'inactive') {
+    const [{ changing }] = await db
+      .select({ changing: sql<number>`count(*)::int` })
+      .from(issue)
+      .where(
+        and(
+          inArray(issue.id, valid),
+          or(isNull(issue.assigneeUserId), ne(issue.assigneeUserId, patch.assigneeUserId)),
+        ),
+      );
+    assertAssignmentEligibility(eligibility, changing === 0);
+  } else {
+    assertAssignmentEligibility(eligibility);
   }
   for (const id of valid) await updateIssue(id, patch, actorUserId);
   return valid.length;
@@ -1809,6 +1916,7 @@ async function enqueueFieldRun(
     projectId,
     issueId,
     sourceActivityId: null,
+    ...(await runOrigin(actorUserId)),
     trigger: 'field',
     prompt: `Work item ${row.identifier}: "${row.title}" now has you as its "${field.name}". Review it and take the appropriate next step.`,
     delaySeconds: agent.delaySec,

@@ -23,6 +23,7 @@ import {
   rotateWebhookSecret,
   deleteWebhook,
   listWebhookDeliveries,
+  webhookEventTypes,
 } from './service';
 
 export const webhookRoutes = new Elysia({ name: 'webhooks', detail: { tags: ['Webhooks'] } })
@@ -52,11 +53,24 @@ export const webhookRoutes = new Elysia({ name: 'webhooks', detail: { tags: ['We
       detail: {
         summary: "List a project's webhooks",
         description:
-          'The signing secret is returned only to a caller who may create or edit webhooks.',
+          "List a project's webhooks. The signing secret is " +
+          'returned only to a user who can create or edit webhooks.',
         ...mcpTool('list_webhooks'),
       },
     },
   )
+
+  .get('/projects/:projectKey/webhooks/event-types', () => webhookEventTypes(), {
+    permission: ['webhooks', 'read'],
+    response: { 200: t.Array(t.String()), ...accessErrors },
+    detail: {
+      summary: 'List webhook events',
+      description:
+        'List the events a project webhook can subscribe ' +
+        'to: core events, then events the instance adds.',
+      ...mcpTool('list_webhook_event_types'),
+    },
+  })
 
   .post(
     '/projects/:projectKey/webhooks',
@@ -109,8 +123,8 @@ export const webhookRoutes = new Elysia({ name: 'webhooks', detail: { tags: ['We
       detail: {
         summary: 'Rotate the webhook secret',
         description:
-          'Issue a new signing secret. The next delivery is signed with it, so the receiver ' +
-          'has to be given it first.',
+          'Issue a new signing secret. The next delivery is ' +
+          'signed with it, so give it to the receiver first.',
         // The receiver rejects deliveries until it is given the new secret.
         ...mcpTool('rotate_webhook_secret', { destructiveHint: true }),
       },

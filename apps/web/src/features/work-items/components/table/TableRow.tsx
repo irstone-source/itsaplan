@@ -15,6 +15,7 @@ import { IssueIdentifier } from '../shared/IssueIdentifier';
 import { SubtaskProgress } from '../shared/SubtaskProgress';
 import { useIsBlocked } from '../../context/useIssueLinks';
 import { useSubtaskFold } from '../../context/useSubtasks';
+import { DRAGGABLE_FOCUS } from '../../utils/dnd';
 import { columnKey, type OrderedColumn } from '../../utils/table';
 import { TableBuiltinCell } from './TableBuiltinCell';
 import { TableRowLinks } from './TableRowLinks';
@@ -103,10 +104,11 @@ export function TableRow({
           onClick();
         }}
         className={cn(
-          'relative grid cursor-grab gap-3 border-b py-2 pr-4 text-sm transition-colors',
+          'relative grid cursor-grab gap-3 border-b py-2 pe-4 text-sm transition-colors',
+          DRAGGABLE_FOCUS,
           blocked ? 'row-blocked' : 'hover:bg-accent/40',
           alignTop ? 'items-start' : 'items-center',
-          indented ? 'pl-9' : 'pl-4',
+          indented ? 'ps-9' : 'ps-4',
           isDragging && 'opacity-40',
         )}
         style={{ gridTemplateColumns: gridTemplate }}
@@ -117,7 +119,7 @@ export function TableRow({
             <IssueIdentifier
               issue={issue}
               className="text-xs text-muted-foreground tabular-nums"
-              onOpenParent={onOpenIssue}
+              onOpenAncestor={onOpenIssue}
             />
           )}
           <span dir="auto" className="truncate text-foreground">

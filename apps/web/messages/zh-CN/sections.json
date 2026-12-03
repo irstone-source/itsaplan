@@ -2,6 +2,7 @@
   "account": {
     "profile": "个人资料",
     "preferences": "偏好设置",
+    "notifications": "通知",
     "accounts": "关联账户",
     "security": "安全",
     "api-keys": "API 密钥",
@@ -31,23 +32,35 @@
     },
     "general": {
       "label": "通用",
-      "description": "个人工作区、新建项目的默认设置，以及代理追踪和运行时长。"
+      "description": "适用于本实例所有工作区的设置。"
     },
     "authentication": {
       "label": "身份验证",
-      "description": "设置谁可以注册、如何验证账户以及可用的外部登录提供商。"
+      "description": "谁可以注册、如何登录，以及请求限制。"
     },
     "hotkeys": {
       "label": "键盘快捷键",
-      "description": "设置实例中所有用户的默认快捷键。每位用户可在偏好设置中重新绑定。"
+      "description": "所有用户的默认快捷键。每人可在偏好设置中自行更改。"
     },
     "storage": {
       "label": "存储",
       "description": "设置单个文件大小、允许的附件类型和每个项目的存储配额。"
     },
+    "jobs": {
+      "label": "后台任务",
+      "description": "后台任务的运行频率与重试。更改无需重启即可生效。"
+    },
+    "email-templates": {
+      "label": "邮件模板",
+      "description": "管理系统邮件模板。"
+    },
     "telegram": {
       "label": "Telegram",
       "description": "设置用户关联 Telegram 账户所用的机器人，以及项目未单独配置时发送通知的机器人。"
+    },
+    "slack": {
+      "label": "Slack",
+      "description": "以 Slack 私信发送通知。"
     },
     "email": {
       "label": "邮件服务商",
@@ -119,6 +132,10 @@
       "label": "定时任务",
       "description": "按固定时间重复运行代理任务。"
     },
+    "workflows": {
+      "label": "工作流",
+      "description": "智能体之间互相交接工作。"
+    },
     "webhooks": {
       "label": "Webhook",
       "description": "将项目事件发送到外部 URL，并使用每个 Webhook 独立的密钥签名。"
@@ -129,19 +146,15 @@
     },
     "git": {
       "label": "仓库",
-      "description": "当关联的拉取请求在 GitHub、GitLab、Gitea、Forgejo 或 Bitbucket 上合并时关闭工作项。"
+      "description": "在拉取请求合并时关闭对应工作项，并将仓库工作项同步到看板。"
     },
     "import-export": {
       "label": "导入/导出",
-      "description": "从自托管的 Plane 实例导入工作项、评论和标签，或将该项目的数据导出为 JSON。"
+      "description": "从其他项目管理工具导入工作项，或将该项目的数据导出为 JSON。"
     },
     "ai-agents": {
       "label": "AI 代理",
       "description": "在该项目中工作的 AI 代理。"
-    },
-    "queue": {
-      "label": "代理运行",
-      "description": "项目内部与外部代理的运行：进行中、等待中和已结束的。"
     }
   },
   "previews": {
@@ -230,6 +243,26 @@
       "preview": "预览",
       "name": "你的姓名",
       "email": "邮箱"
+    },
+    "workflows": {
+      "steps": "步骤",
+      "sendBack": "退回",
+      "runs": "运行记录",
+      "runningNow": "正在运行",
+      "history": "历史",
+      "costSoFar": "目前费用",
+      "tokensSoFar": "目前 Token",
+      "agentRuns": "代理运行",
+      "tokens": "Token",
+      "cost": "费用",
+      "took": "用时",
+      "got": "收到的内容",
+      "returned": "返回的内容",
+      "task": "任务",
+      "notes": "退回意见",
+      "done": "完成",
+      "round": "轮次",
+      "fullLog": "完整日志"
     },
     "portal": {
       "title": "门户",

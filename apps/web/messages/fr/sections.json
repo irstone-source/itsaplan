@@ -2,6 +2,7 @@
   "account": {
     "profile": "Profil",
     "preferences": "Préférences",
+    "notifications": "Notifications",
     "accounts": "Comptes",
     "security": "Sécurité",
     "api-keys": "Clés d'API",
@@ -31,23 +32,35 @@
     },
     "general": {
       "label": "Général",
-      "description": "Les espaces de travail personnels, les valeurs par défaut des nouveaux projets, ainsi que les traces et la durée d'exécution des agents."
+      "description": "Les paramètres qui s'appliquent à tous les espaces de travail de cette instance."
     },
     "authentication": {
       "label": "Authentification",
-      "description": "Qui peut s'inscrire sur cette instance, comment les comptes sont confirmés, et les fournisseurs par lesquels les utilisateurs se connectent."
+      "description": "Qui peut s'inscrire, comment se connecter et les limites de requêtes."
     },
     "hotkeys": {
       "label": "Raccourcis clavier",
-      "description": "La touche associée à chaque commande pour tous les utilisateurs de cette instance. Chacun peut réattribuer un raccourci pour son propre compte dans ses préférences."
+      "description": "Par défaut pour tous. Chacun peut modifier les siens dans Préférences."
     },
     "storage": {
       "label": "Stockage",
       "description": "Ce que les utilisateurs peuvent envoyer : la taille maximale d'un fichier, les types de pièces jointes acceptés, et l'espace de stockage alloué à chaque projet."
     },
+    "jobs": {
+      "label": "Tâches en arrière-plan",
+      "description": "À quelle fréquence les tâches en arrière-plan s'exécutent et sont retentées. Les modifications s'appliquent sans redémarrage."
+    },
+    "email-templates": {
+      "label": "Modèles d'e-mails",
+      "description": "Gérez les modèles des e-mails système."
+    },
     "telegram": {
       "label": "Telegram",
       "description": "Le bot auquel les utilisateurs relient leur compte Telegram, et celui qui envoie les notifications Telegram des projets sans bot dédié."
+    },
+    "slack": {
+      "label": "Slack",
+      "description": "Envoie les notifications en messages directs Slack."
     },
     "email": {
       "label": "Fournisseur d'e-mail",
@@ -119,6 +132,10 @@
       "label": "Planifications",
       "description": "Exécutez des tâches d'agent selon une planification récurrente."
     },
+    "workflows": {
+      "label": "Flux",
+      "description": "Des agents qui se passent le travail."
+    },
     "webhooks": {
       "label": "Webhooks",
       "description": "Envoyez les événements du projet vers des URL externes, signés avec un secret propre à chaque webhook."
@@ -129,19 +146,15 @@
     },
     "git": {
       "label": "Dépôts",
-      "description": "Fermez les tickets quand leurs pull requests sont fusionnées sur GitHub, GitLab, Gitea, Forgejo ou Bitbucket."
+      "description": "Fermez les tickets quand leurs pull requests sont fusionnées, et synchronisez les tickets du dépôt avec le tableau."
     },
     "import-export": {
       "label": "Import/Export",
-      "description": "Importez les tickets, commentaires et étiquettes depuis une instance Plane auto-hébergée, ou exportez les données du projet au format JSON."
+      "description": "Importez des tickets depuis un autre outil de suivi, ou exportez les données de ce projet en JSON."
     },
     "ai-agents": {
       "label": "Agents",
       "description": "Des comptes bots auxquels vous pouvez déléguer des tickets."
-    },
-    "queue": {
-      "label": "Exécutions d'agents",
-      "description": "Exécutions des agents internes et externes du projet : en cours, en attente et passées."
     }
   },
   "previews": {
@@ -230,6 +243,26 @@
       "preview": "Aperçu",
       "name": "Votre nom",
       "email": "E-mail"
+    },
+    "workflows": {
+      "steps": "Étapes",
+      "sendBack": "Renvoyer",
+      "runs": "Historique des exécutions",
+      "runningNow": "En cours",
+      "history": "Historique",
+      "costSoFar": "Coût à ce stade",
+      "tokensSoFar": "Tokens à ce stade",
+      "agentRuns": "Exécutions d'agents",
+      "tokens": "Tokens",
+      "cost": "Coût",
+      "took": "Durée",
+      "got": "Ce qu'elle a reçu",
+      "returned": "Ce qu'elle a rendu",
+      "task": "Tâche",
+      "notes": "Notes du renvoi",
+      "done": "Terminé",
+      "round": "Tour",
+      "fullLog": "Journal complet"
     },
     "portal": {
       "title": "Portail",

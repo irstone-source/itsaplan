@@ -1,5 +1,5 @@
 import { Elysia } from 'elysia';
-import { errorAnswer } from './shared/lib';
+import { HttpError, errorAnswer } from './shared/lib';
 import { authContext } from './shared/auth-context';
 import { projectRoutes } from './modules/projects';
 import { teamRoutes } from './modules/teams';
@@ -58,6 +58,8 @@ import { notificationPreferenceRoutes } from './modules/notification-preferences
 import { userPreferenceRoutes } from './modules/user-preferences';
 import { connectedAppRoutes } from './modules/connected-apps';
 import { telegramRoutes } from './modules/telegram';
+import { slackRoutes } from './modules/slack';
+import { pushRoutes } from './modules/push';
 import { syncRoutes } from './modules/sync';
 import { linkPreviewRoutes } from './modules/link-previews';
 
@@ -77,6 +79,7 @@ export const planner = new Elysia({ name: 'planner' })
   .onError({ as: 'global' }, ({ code, error, set }) => {
     const answer = errorAnswer(code, error);
     if (answer.status === 500) console.error('[planner] unhandled error:', error);
+    if (error instanceof HttpError && error.headers) Object.assign(set.headers, error.headers);
     set.status = answer.status;
     return answer.body;
   })
@@ -137,6 +140,8 @@ export const planner = new Elysia({ name: 'planner' })
   .use(userPreferenceRoutes)
   .use(connectedAppRoutes)
   .use(telegramRoutes)
+  .use(slackRoutes)
+  .use(pushRoutes)
   .use(syncRoutes)
   .use(linkPreviewRoutes)
   .use(settingsRoutes)

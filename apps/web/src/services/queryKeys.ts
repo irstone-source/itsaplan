@@ -13,6 +13,7 @@ export const qk = {
     ['receivedInvites', userId, email, params] as const,
   externalRunTrace: (runId: number) => ['externalRunTrace', runId] as const,
   runnerQueue: ['runnerQueue'] as const,
+  runningRuns: (projectRef: string) => ['runnerQueue', 'running', projectRef] as const,
   issueAgentRuns: (issueId: number) => ['issueAgentRuns', issueId] as const,
   issueAgentRunTrace: (issueId: number, runId: number, traceId?: string) =>
     ['issueAgentRuns', issueId, 'trace', runId, traceId ?? null] as const,
@@ -28,6 +29,7 @@ export const qk = {
   // invalidating the workspace refreshes all of them.
   workspace: (workspaceId: number) => ['workspace', workspaceId] as const,
   workspaceManagers: (workspaceId: number) => ['workspace', workspaceId, 'managers'] as const,
+  workspaceSlack: (workspaceId: number) => ['workspace', workspaceId, 'slack'] as const,
   workspaceManagerCandidates: (workspaceId: number, search: string) =>
     ['workspace', workspaceId, 'managers', 'candidates', search] as const,
   scim: scimKey,
@@ -83,6 +85,7 @@ export const qk = {
   archivedIssues: (projectKey: string) => ['archivedIssues', projectKey] as const,
   // Command-palette issue search, scoped to a project and the search term.
   issueSearch: (projectKey: string, q: string) => ['issueSearch', projectKey, q] as const,
+  issueSubtree: (projectKey: string, ids: number[]) => ['issueSubtree', projectKey, ids] as const,
   issueSearchAll: (q: string, excludeProjectId: number | null) =>
     ['issueSearchAll', q, excludeProjectId] as const,
   // The project's auto-archive thresholds and subtask automations (the
@@ -94,11 +97,12 @@ export const qk = {
   gitConnections: (projectKey: string) => ['gitConnections', projectKey] as const,
   gitAvailableRepositories: (projectKey: string, connectionId: number, search: string) =>
     ['gitConnections', projectKey, connectionId, 'repositories', search] as const,
-  // The member's own notification preferences for a project.
-  notificationPreferences: (projectKey: string) => ['notificationPreferences', projectKey] as const,
+  gitRepositoryMapping: (projectKey: string, repositoryId: number) =>
+    ['gitConnections', projectKey, 'mapping', repositoryId] as const,
   views: (projectKey: string) => ['views', projectKey] as const,
   actions: (projectKey: string) => ['actions', projectKey] as const,
   webhooks: (projectKey: string) => ['webhooks', projectKey] as const,
+  webhookEventTypes: (projectKey: string) => ['webhookEventTypes', projectKey] as const,
   webhookDeliveries: (webhookId: number) => ['webhookDeliveries', webhookId] as const,
   // The project's import jobs (the Import/Export settings section).
   importJobs: (projectKey: string) => ['importJobs', projectKey] as const,
@@ -118,6 +122,11 @@ export const qk = {
   documents: (projectKey: string, q = '', archived = false) =>
     ['documents', projectKey, 'list', archived ? 'archived' : 'active', q] as const,
   documentListsForProject: (projectKey: string) => ['documents', projectKey, 'list'] as const,
+  // Under the lists, so the Docs live refresh and every page write refresh it too.
+  documentsForYou: (projectKey: string) => ['documents', projectKey, 'list', 'forYou'] as const,
+  documentAccessCandidates: (projectKey: string) =>
+    ['documents', projectKey, 'accessCandidates'] as const,
+  projectShares: (projectKey: string) => ['project-shares', projectKey] as const,
   document: (projectKey: string, documentId: number) =>
     ['documents', projectKey, 'document', documentId] as const,
   documentRevisions: (projectKey: string, documentId: number) =>
@@ -155,8 +164,8 @@ export const qk = {
     ['noteBoards', projectKey, 'board', boardId] as const,
   noteBoardAccessCandidates: (projectKey: string) =>
     ['noteBoards', projectKey, 'accessCandidates'] as const,
-  agentAnalytics: (teamId: number, days: number, projectId: number | null) =>
-    ['agentAnalytics', teamId, days, projectId] as const,
+  agentAnalytics: (teamId: number, days: number, projectIds: number[]) =>
+    ['agentAnalytics', teamId, days, projectIds] as const,
   workspaceAgentAnalytics: (workspaceId: number, days: number) =>
     ['workspaceAgentAnalytics', workspaceId, days] as const,
   // The model prices of a workspace: the models it uses, and pages of the built-in table.
@@ -217,17 +226,14 @@ export const qk = {
     ['agentSchedules', projectKey, 'page', params] as const,
   agentScheduleRuns: (projectKey: string, scheduleId: number) =>
     ['agentSchedules', projectKey, scheduleId, 'runs'] as const,
-  // The caller's chat threads with one agent (the AI Chat history rail) and the
+  // The caller's chat threads with the agents of a project (the chat history) and the
   // transcript of one thread (restored when a thread is opened). A search is a list of
   // its own, so the unsearched list stays cached while one is typed.
-  agentThreadLists: (projectKey: string, agentId: number) =>
-    ['aiAgents', projectKey, agentId, 'threadList'] as const,
-  agentThreads: (projectKey: string, agentId: number, q = '') =>
-    ['aiAgents', projectKey, agentId, 'threadList', q] as const,
-  // The conversations starred with one agent: the group on top of the history, and what
-  // the star in the tabs bar reads its state from.
-  agentFavoriteThreads: (projectKey: string, agentId: number) =>
-    ['aiAgents', projectKey, agentId, 'favoriteThreads'] as const,
+  chatThreadLists: (projectKey: string) => ['aiAgents', projectKey, 'threadList'] as const,
+  chatThreads: (projectKey: string, q = '') => ['aiAgents', projectKey, 'threadList', q] as const,
+  // The starred ones: the group on top of the history, and what the star of the open chat
+  // reads its state from.
+  favoriteChatThreads: (projectKey: string) => ['aiAgents', projectKey, 'favoriteThreads'] as const,
   agentThreadMessages: (projectKey: string, agentId: number, threadId: string) =>
     ['aiAgents', projectKey, agentId, 'threads', threadId] as const,
   // Everything integration-scoped. A credential belongs to the team, so changing one
@@ -302,7 +308,12 @@ export const qk = {
   // The linkable initiatives behind the issue picker, narrowed by the typed search.
   initiativeOptions: (projectKey: string, params: Record<string, unknown>) =>
     ['initiatives', projectKey, 'options', params] as const,
+  // The caller's favorite initiatives in a project, listed under Initiatives in the sidebar.
+  favoriteInitiatives: (projectKey: string) => ['initiatives', projectKey, 'favorites'] as const,
   initiativeCounts: (projectKey: string) => ['initiativeCounts', projectKey] as const,
+  // Command-palette initiative search; a null projectId searches every project.
+  initiativeSearch: (q: string, projectId: number | null) =>
+    ['initiativeSearch', q, projectId] as const,
   initiative: (id: number) => ['initiative', id] as const,
   initiativeFeed: (id: number) => ['initiativeFeed', id] as const,
   // Prefix keys: issue mutations invalidate every initiative query without
@@ -339,14 +350,24 @@ export const qk = {
   notificationsUnread: (projectKey: string) => ['notificationsUnread', projectKey] as const,
   // The unread count across every project (the app icon badge).
   notificationsUnreadTotal: ['notificationsUnreadTotal'] as const,
+  // The newest notifications across every project, read or not (desktop notifications).
+  notificationsLatest: ['notificationsLatest'] as const,
   // The signed-in user's WebAuthn passkeys (account security page).
   passkeys: ['passkeys'] as const,
   // The OAuth applications the signed-in user authorized (account security page).
   connectedApps: ['connectedApps'] as const,
-  // The signed-in user's connected external accounts (accounts page): the linked
-  // Telegram account, and the auth providers better-auth reports.
-  telegramAccount: ['telegramAccount'] as const,
+  // The auth providers better-auth reports for the signed-in user (accounts page).
   linkedAccounts: ['linkedAccounts'] as const,
+  // The signed-in user's notification preferences in every project, and the accounts the
+  // notifications go to: Telegram, and one per Slack workspace (notifications page).
+  notificationPreferences: ['notificationPreferences'] as const,
+  telegramAccount: ['telegramAccount'] as const,
+  slackAccounts: ['slackAccounts'] as const,
+  // Whether the instance sends Web Push, the browsers the signed-in user turned it on in,
+  // and this browser's own subscription and permission.
+  pushConfig: ['pushConfig'] as const,
+  pushDevices: ['pushDevices'] as const,
+  pushBrowser: ['pushBrowser'] as const,
   // The instance sign-in policy, including which social providers are configured.
   authConfig: ['authConfig'] as const,
   // The name an MCP client registered with, shown on the OAuth consent page.
@@ -363,6 +384,7 @@ export const qk = {
   instanceGoogleSettings: ['instanceGoogleSettings'] as const,
   instanceOidcSettings: ['instanceOidcSettings'] as const,
   instanceTelegramSettings: ['instanceTelegramSettings'] as const,
+  instanceSlackSettings: ['instanceSlackSettings'] as const,
   instanceProjectDefaults: ['instanceProjectDefaults'] as const,
   branding: ['branding'] as const,
   billingSettings: ['billingSettings'] as const,
@@ -372,8 +394,16 @@ export const qk = {
   tracker: (filters: object) => ['tracker', filters] as const,
   trackerSettings: ['trackerSettings'] as const,
   instanceAgentSettings: ['instanceAgentSettings'] as const,
+  instanceSharingSettings: ['instanceSharingSettings'] as const,
+  instanceApiDocsSettings: ['instanceApiDocsSettings'] as const,
+  instanceApiKeySettings: ['instanceApiKeySettings'] as const,
+  apiDocsVisibility: ['apiDocsVisibility'] as const,
+  apiSpec: ['apiSpec'] as const,
   instanceEmbedSites: ['instanceEmbedSites'] as const,
+  instanceEmailTemplates: ['instanceEmailTemplates'] as const,
+  instanceEmailPreview: (draft: unknown) => ['instanceEmailPreview', draft] as const,
   instanceStorageSettings: ['instanceStorageSettings'] as const,
+  instanceJobSettings: ['instanceJobSettings'] as const,
   systemRoles: ['systemRoles'] as const,
   // The upload limits as read by the upload UI (open to any signed-in user).
   storageSettings: ['storageSettings'] as const,

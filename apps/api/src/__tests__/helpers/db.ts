@@ -1,5 +1,13 @@
-import { db, defaultMemberPermissions, teamRole } from '@repo/db';
+import {
+  JOB_SETTINGS_KEY,
+  db,
+  defaultJobSettings,
+  defaultMemberPermissions,
+  setSetting,
+  teamRole,
+} from '@repo/db';
 import { sql } from 'drizzle-orm';
+import { forgetApiKeySettings } from '#modules/settings/service';
 
 // Empties every table in the test database so each test starts clean. Two
 // guards keep this from ever running against a real database: NODE_ENV must be
@@ -48,4 +56,7 @@ export async function resetDb(): Promise<void> {
   await db
     .insert(teamRole)
     .values({ name: 'Member', isDefault: true, permissions: defaultMemberPermissions() });
+  // Migration 0180 seeds the job settings, and the jobs read nothing else.
+  await setSetting(JOB_SETTINGS_KEY, defaultJobSettings());
+  forgetApiKeySettings();
 }

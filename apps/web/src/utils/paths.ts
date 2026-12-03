@@ -28,6 +28,7 @@ export const dashboardsPath = (ref: string) => `${projectPath(ref)}/dashboards`;
 export const shareIssuePath = (token: string) => `/share/issue/${token}`;
 export const shareViewPath = (token: string) => `/share/view/${token}`;
 export const shareViewCalendarPath = (token: string) => `/share/view/${token}/calendar.ics`;
+export const shareDocumentPath = (token: string) => `/share/document/${token}`;
 
 // The absolute share URL to copy, built from the current origin at call time.
 export const shareUrl = (path: string) =>
@@ -45,19 +46,18 @@ export const documentsPath = (ref: string) => `${projectPath(ref)}/docs`;
 export const documentPath = (ref: string, documentId: number) =>
   `${documentsPath(ref)}/${documentId}`;
 
+export const documentsArchivePath = (ref: string) => `${documentsPath(ref)}/archive`;
+
 export const settingsPath = (ref: string, section: string) =>
   `${projectPath(ref)}/settings/${section}`;
 
 // The AI Team destinations listed in the main sidebar (see useAiTeamSections).
 export const aiTeamPath = (ref: string, section: string) => `${projectPath(ref)}/agents/${section}`;
 
+// Opens the side panel on the project's agent runs, and on one of them at /<runId>.
 export const runnerQueuePath = (ref: string) => aiTeamPath(ref, 'queue');
 
 export const inboxPath = (ref: string) => `${projectPath(ref)}/inbox`;
-
-// The member's own notification preferences (which events, by which channel, their
-// Telegram chat id). A main-nav Configuration destination, open to any member.
-export const notificationsPath = (ref: string) => `${projectPath(ref)}/notifications`;
 
 export const aiAgentsPath = (ref: string) => `${projectPath(ref)}/agents`;
 
@@ -80,6 +80,7 @@ export const docketPath = (docketId: number) => `/docket/${docketId}`;
 
 // Redirects to the issue's team path once the viewer's project list names its project.
 export const issueByIdPath = (issueId: number) => `/issue/${issueId}`;
+export const publicSharesPath = (ref: string) => `${projectPath(ref)}/public`;
 
 // An issue is addressed by its identifier under its team, not under its project:
 // /acme/issue/MKT-42.

@@ -1,16 +1,34 @@
+import type { CSSProperties } from 'react';
 import type { Metadata, Viewport } from 'next';
+import { cookies } from 'next/headers';
 import { ThemeProvider } from 'next-themes';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getTranslations } from 'next-intl/server';
-import { AfterSignIn } from '@/cloud';
+import { startupScreens } from '@/cloud';
+import StartupFirstProject from '@/components/layout/StartupFirstProject';
+import StartupScreens from '@/components/layout/StartupScreens';
 import { Providers } from '@/components/providers';
 import RuntimeEnvScript from '@/components/runtime-env-script';
+import Onboarding from '@/features/onboarding/Onboarding';
+import OnboardingReplay from '@/features/onboarding/OnboardingReplay';
+import OnboardingShowcase from '@/features/onboarding/OnboardingShowcase';
 import WhatsNew from '@/features/whats-new/WhatsNew';
 import { localeDirection, type Locale } from '@/i18n/locales';
 import { BrandingProvider } from '@/components/brand/Branding';
 import { accentCss, loadBranding } from '@/utils/branding.server';
 import { APP_NAME } from '@/utils/app';
+import { COLOR_THEME_COOKIE, parseColorThemeCookie } from '@/utils/colorThemes';
+import { customThemeVars } from '@/utils/customTheme';
 import './globals.css';
+
+// The start goes first: the release notes and the tour are about work the person can
+// already see.
+const STARTUP_SCREENS = startupScreens([
+  { id: 'start', Component: StartupFirstProject },
+  { id: 'whats-new', Component: WhatsNew },
+  { id: 'tour', Component: Onboarding },
+  { id: 'showcase', Component: OnboardingShowcase },
+]);
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('meta');
@@ -44,9 +62,18 @@ export default async function RootLayout({
   const locale = await getLocale();
   const branding = await loadBranding();
   const accent = accentCss(branding.accentColor);
+  const { palette, custom } = parseColorThemeCookie(
+    (await cookies()).get(COLOR_THEME_COOKIE)?.value,
+  );
 
   return (
-    <html lang={locale} dir={localeDirection(locale as Locale)} suppressHydrationWarning>
+    <html
+      lang={locale}
+      dir={localeDirection(locale as Locale)}
+      data-palette={palette === 'default' ? undefined : palette}
+      style={custom ? (customThemeVars(custom) as CSSProperties) : undefined}
+      suppressHydrationWarning
+    >
       <body className="antialiased">
         <RuntimeEnvScript />
         {accent && <style dangerouslySetInnerHTML={{ __html: accent }} />}
@@ -64,8 +91,8 @@ export default async function RootLayout({
             <BrandingProvider branding={branding}>
               <Providers>
                 {children}
-                <WhatsNew />
-                <AfterSignIn />
+                <StartupScreens screens={STARTUP_SCREENS} />
+                <OnboardingReplay />
               </Providers>
             </BrandingProvider>
           </NextIntlClientProvider>

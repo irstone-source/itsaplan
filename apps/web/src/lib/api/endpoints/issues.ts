@@ -1,10 +1,11 @@
 import type { CycleStatus } from '@/lib/api/endpoints/cycles';
+import type { ActionEffect } from '@/lib/api/endpoints/actions';
 import type { InitiativeStatus } from '@/lib/api/endpoints/initiatives';
 import { request } from '@/lib/api/core/client';
 import type { AgentRunTrigger } from '@/lib/api/endpoints/agents';
 import type { Checklist } from '@/lib/api/endpoints/checklists';
 import type { CustomFieldType } from '@/lib/api/endpoints/customFields';
-import type { DevelopmentLink } from '@/lib/api/endpoints/git';
+import type { DevelopmentLink, LinkedRepositoryIssue } from '@/lib/api/endpoints/git';
 
 // The subtask disposition as the delete route takes it: a query string, since a
 // DELETE carries no body.
@@ -226,6 +227,12 @@ export interface IssueRef {
   archived: boolean;
 }
 
+// An issue under the ones a delete, an archive or a move acts on, with the issue it
+// hangs under.
+export interface SubtreeIssue extends IssueRef {
+  parentId: number;
+}
+
 // What a delete or an archive does with the issue's subtasks: they follow it
 // (deleted with a delete, archived with an archive), they are detached into
 // ordinary issues, or they move to another parent. Required whenever the issue
@@ -244,6 +251,8 @@ export interface IssueRelations extends IssueDetail {
   links: IssueLink[];
   parent: IssueRef | null;
   subtasks: IssueRef[];
+  // The issues above this one, from the top level down to its parent.
+  ancestors: IssueRef[];
 }
 
 // The issue as the detail routes return it.
@@ -251,6 +260,7 @@ export interface IssueWithWatchers extends IssueRelations {
   watchers: IssueWatcher[];
   checklists: Checklist[];
   development: DevelopmentLink[];
+  repositoryIssue: LinkedRepositoryIssue | null;
 }
 
 export interface NewIssueInput {
@@ -326,6 +336,12 @@ export const getIssueBySeq = (projectKey: string, seq: number, signal?: AbortSig
 
 export const listIssueCycles = (id: number) => request<IssueCycleEntry[]>(`/issues/${id}/cycles`);
 
+export const applyIssueAction = (id: number, actionId: number, effect: ActionEffect) =>
+  request<Issue>(`/issues/${id}/actions/${actionId}`, {
+    method: 'POST',
+    body: JSON.stringify({ effect }),
+  });
+
 export const updateIssue = (id: number, patch: IssuePatch) =>
   request<Issue>(`/issues/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
 
@@ -396,6 +412,11 @@ export const searchIssues = (projectKey: string, params: { q?: string; limit?: n
   return request<IssueSearchHit[]>(`/projects/${projectKey}/issues/search?${qs.toString()}`);
 };
 
+export const listSubtree = (projectKey: string, ids: number[]) =>
+  request<SubtreeIssue[]>(
+    `/projects/${encodeURIComponent(projectKey)}/issues/subtree?ids=${ids.join(',')}`,
+  );
+
 export const searchAllIssues = (params: {
   q: string;
   limit?: number;
@@ -456,6 +477,8 @@ export interface IssueAgentRun {
   contextTokens?: number;
   createdAt: string;
   startedAt: string | null;
+  // When an external agent first took the run; null for one it never received.
+  receivedAt: string | null;
   finishedAt: string | null;
   nextAttemptAt: string;
 }
@@ -477,6 +500,9 @@ export interface IssueAgentTraceSpan {
 
 export interface IssueAgentRunTrace {
   previousTraceId: string | null;
+  // This attempt's place among the recorded ones (oldest 1), and how many there are.
+  attempt: number;
+  attempts: number;
   trace: { traceId: string; status: string; startedAt: string; endedAt: string | null };
   spans: IssueAgentTraceSpan[];
 }

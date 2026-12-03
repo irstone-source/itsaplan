@@ -38,12 +38,19 @@ const TOOL_TEXT_LIMIT = 32_000;
 // eslint-disable-next-line no-control-regex
 const TERMINAL_CODES = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 
+// The most events the server takes in one request, for a run's trace and a chat answer.
+const BATCH_LIMIT = 200;
+
 // Produces the events of one answer and hands them to `send` in batches. The caller
 // writes the command's output as it arrives and calls flush on a timer, so a long
 // answer reaches the chat while it is still being written.
 export class AnswerStream {
   private readonly messageId: string;
   private queued: AgUiEvent[] = [];
+  // The batch a send failed on. The server may have stored it before the answer was lost,
+  // and it takes a stored batch back only as a replay of the same events, so this goes out
+  // again unchanged, ahead of anything newer.
+  private unsent: AgUiEvent[] = [];
   private text = '';
   private started = false;
   private line = '';
@@ -108,8 +115,8 @@ export class AnswerStream {
   }
 
   // Two flushes can overlap — the timer and the close — so they are chained to keep the
-  // events in the order they were produced. A batch that fails to send goes back to the
-  // front of the queue for the next flush to carry.
+  // events in the order they were produced. A batch that fails to send is held for the
+  // next flush to send again.
   async flush(): Promise<void> {
     const sending = this.sending.catch(() => {}).then(() => this.sendQueued());
     this.sending = sending.catch(() => {});
@@ -118,14 +125,10 @@ export class AnswerStream {
 
   private async sendQueued(): Promise<void> {
     this.drainText();
-    if (this.queued.length === 0) return;
-    const batch = this.queued;
-    this.queued = [];
-    try {
-      await this.send(batch);
-    } catch (err) {
-      this.queued.unshift(...batch);
-      throw err;
+    while (this.unsent.length > 0 || this.queued.length > 0) {
+      if (this.unsent.length === 0) this.unsent = this.queued.splice(0, BATCH_LIMIT);
+      await this.send(this.unsent);
+      this.unsent = [];
     }
   }
 

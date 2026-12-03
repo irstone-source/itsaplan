@@ -2,6 +2,7 @@
   "account": {
     "profile": "Profil",
     "preferences": "Tercihler",
+    "notifications": "Bildirimler",
     "accounts": "Hesaplar",
     "security": "Güvenlik",
     "api-keys": "API anahtarları",
@@ -31,23 +32,35 @@
     },
     "general": {
       "label": "Genel",
-      "description": "Kişisel çalışma alanları, yeni projeler için varsayılanlar, ajan izleme kayıtları ve çalışma süresi."
+      "description": "Bu örneklemdeki tüm çalışma alanları için geçerli ayarlar."
     },
     "authentication": {
       "label": "Kimlik Doğrulama",
-      "description": "Bu örnekleme kimlerin kayıt olabileceği, hesapların nasıl onaylanacağı ve giriş sağlayıcıları."
+      "description": "Kimlerin kaydolabileceği, kişilerin nasıl giriş yaptığı ve istek sınırları."
     },
     "hotkeys": {
-      "label": "Klavye Kısayolları",
-      "description": "Bu örneklemdeki herkes için komutlara atanan kısayollar. Kullanıcılar tercihlerinden kendilerine özel kısayol tanımlayabilir."
+      "label": "Klavye kısayolları",
+      "description": "Herkes için varsayılanlar. Herkes kendininkini Tercihler'den değiştirebilir."
     },
     "storage": {
       "label": "Depolama",
       "description": "Yükleme limitleri: tek dosya boyutu, kabul edilen ek türleri ve projelere tanınan depolama alanı."
     },
+    "jobs": {
+      "label": "Arka plan görevleri",
+      "description": "Arka plan görevlerinin ne sıklıkla çalıştığı ve yeniden denendiği. Değişiklikler yeniden başlatma gerekmeden uygulanır."
+    },
+    "email-templates": {
+      "label": "E-posta şablonları",
+      "description": "Sistem e-postası şablonlarını yönetin."
+    },
     "telegram": {
       "label": "Telegram",
       "description": "Kullanıcıların Telegram hesaplarını bağladığı ve kendi botunu ayarlamayan projeler için bildirim gönderen bot."
+    },
+    "slack": {
+      "label": "Slack",
+      "description": "Bildirimleri Slack doğrudan mesajı olarak gönderir."
     },
     "email": {
       "label": "E-posta Sağlayıcısı",
@@ -119,6 +132,10 @@
       "label": "Zamanlamalar",
       "description": "Ajan görevlerini yinelenen bir zaman çizelgesine göre çalıştırın."
     },
+    "workflows": {
+      "label": "Akışlar",
+      "description": "İşi birbirine devreden ajanlar."
+    },
     "webhooks": {
       "label": "Webhook'lar",
       "description": "Proje olaylarını harici URL'lere gönderin (her webhook özel bir anahtarla imzalanır)."
@@ -129,19 +146,15 @@
     },
     "git": {
       "label": "Kod Depoları",
-      "description": "GitHub, GitLab, Gitea, Forgejo veya Bitbucket üzerinde pull request birleştiğinde işleri kapatın."
+      "description": "Pull request'leri birleştiğinde işleri kapatın ve depo işlerini panoyla eşitleyin."
     },
     "import-export": {
       "label": "İçe/Dışa Aktarma",
-      "description": "Kendi barındırdığınız bir Plane örnekleminden işleri, yorumları ve etiketleri içe aktarın veya bu projenin verilerini JSON olarak dışa aktarın."
+      "description": "Başka bir takip aracından işleri içe aktarın veya bu projenin verilerini JSON olarak dışa aktarın."
     },
     "ai-agents": {
       "label": "Yapay Zekâ Ajanları",
       "description": "Bu projede çalışan yapay zekâ ajanları."
-    },
-    "queue": {
-      "label": "Ajan çalıştırmaları",
-      "description": "Projenin dahili ve harici ajanlarının çalıştırmaları: süren, bekleyen ve geçmiş."
     }
   },
   "previews": {
@@ -230,6 +243,26 @@
       "preview": "Önizleme",
       "name": "Adınız",
       "email": "E-posta"
+    },
+    "workflows": {
+      "steps": "Adımlar",
+      "sendBack": "Geri gönder",
+      "runs": "Çalıştırma geçmişi",
+      "runningNow": "Şu anda çalışanlar",
+      "history": "Geçmiş",
+      "costSoFar": "Şu ana kadar maliyet",
+      "tokensSoFar": "Şu ana kadar token",
+      "agentRuns": "Ajan çalıştırmaları",
+      "tokens": "Token",
+      "cost": "Maliyet",
+      "took": "Süre",
+      "got": "Aldığı",
+      "returned": "Döndürdüğü",
+      "task": "Görev",
+      "notes": "Geri gönderme notları",
+      "done": "Tamamlandı",
+      "round": "Tur",
+      "fullLog": "Tam kayıt"
     },
     "portal": {
       "title": "Portal",

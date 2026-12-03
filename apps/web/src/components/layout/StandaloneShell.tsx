@@ -6,8 +6,7 @@ import { useTranslations } from 'next-intl';
 import { ArrowLeft } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 import { Button } from '@/components/ui/button';
-import { ThemeToggle } from '@/components/theme-toggle';
-import { LocaleToggle } from '@/components/locale-toggle';
+import InterfaceMenu from '@/components/layout/InterfaceMenu';
 import UserMenu from '@/components/layout/UserMenu';
 
 // The shell for pages that span every project (All Work, Today): a slim header with
@@ -33,8 +32,7 @@ export default function StandaloneShell({
         <Separator orientation="vertical" className="me-1 h-4" />
         <div className="min-w-0 truncate text-sm font-medium">{t(title)}</div>
         <div className="ms-auto flex items-center gap-2">
-          <LocaleToggle />
-          <ThemeToggle />
+          <InterfaceMenu />
           <UserMenu />
         </div>
       </header>

@@ -6,27 +6,36 @@ import {
   issue,
   issueActivity,
   project,
+  team,
   projectColumn,
   projectDocument,
   type ActivityPayload,
 } from '@repo/db';
 import { and, desc, eq, inArray, isNotNull, lt, or, sql, isNull } from 'drizzle-orm';
 import { addedMentionHandles, resolveMentionHandles, type MentionedUsers } from '#shared/mentions';
-import { autoWatchIssue, watcherUserIds } from '#modules/issues/watchers';
+import { autoWatchIssue, isEligibleIssueWatcher, watcherUserIds } from '#modules/issues/watchers';
 import { mentionReach } from '#modules/mentions/service';
 import { iso } from '#shared/lib';
 import { enqueueOutbound } from './outbound';
+import { documentVisibleTo } from '#modules/documents/access';
 
 // Inbox notifications. A notification is one (recipient, event) row: a user is told
 // about an issue they are involved in, or that a document mentions them. What happens
 // on the issue ('commented', 'state_changed') goes to its watchers (issue_watcher, see
 // modules/issues/watchers.ts); what is addressed to one person ('assigned',
 // 'mentioned') goes to them whether they watch the issue or not, and subscribes them
-// to it. A document has no watchers, so it only sends 'mentioned'. The actor is never
+// to it. A reaction to a comment ('reacted') goes to the comment's author alone. A
+// document has no watchers, so it only sends 'mentioned'. The actor is never
 // notified about their own action, and only project members receive notifications,
 // so agent bot users (assigned via delegate, not members) are excluded.
 
-export const NOTIFICATION_TYPES = ['assigned', 'mentioned', 'commented', 'state_changed'] as const;
+export const NOTIFICATION_TYPES = [
+  'assigned',
+  'mentioned',
+  'commented',
+  'state_changed',
+  'reacted',
+] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 // Points at an issue, or at a document: then documentId is set and issueId is null.
@@ -39,6 +48,8 @@ export interface NewNotificationRow {
   documentCommentId?: string | null;
   type: NotificationType;
   actorUserId: string | null;
+  // The emoji of a 'reacted' row.
+  reactionEmoji?: string;
 }
 
 // Keeps only the ids that are members of the project. Filters out non-members (an
@@ -66,11 +77,19 @@ async function insertNotifications(
 ): Promise<void> {
   if (rows.length === 0) return;
   const name = await actorName(rows[0].actorUserId);
-  await db.insert(notification).values(rows.map((r) => ({ ...r, actorName: name })));
-  // Fan out to the project's enabled delivery channels (email, Telegram). Best-effort:
-  // a delivery failure must not break the inbox insert or the domain mutation.
+  // Postgres returns the rows of a multi-row VALUES insert in the order of its VALUES.
+  const inserted = await db
+    .insert(notification)
+    .values(rows.map((r) => ({ ...r, actorName: name })))
+    .returning({ id: notification.id });
+  // Fan out to the project's enabled delivery channels (email, Telegram, push).
+  // Best-effort: a delivery failure must not break the inbox insert or the domain mutation.
   try {
-    await enqueueOutbound(rows, name, commentId);
+    await enqueueOutbound(
+      rows.map((r, i) => ({ ...r, id: inserted[i]!.id })),
+      name,
+      commentId,
+    );
   } catch (err) {
     console.error('[notifications] outbound enqueue failed:', err);
   }
@@ -138,6 +157,51 @@ export async function notifyCommentTo(
       type: 'commented' as const,
       actorUserId: comment.actorUserId,
     })),
+    comment.id,
+  );
+}
+
+// Tells the author of a comment that a member reacted to it. Nobody is told about a
+// reaction to their own comment, and the author is skipped unless they are a person
+// who can still read the project's issues (not an agent, not a member who left). A
+// member's reactions to one comment are told once, with the first emoji: more emoji,
+// or one taken back and added again, find that notification and stay quiet, so
+// reactions cannot fill an inbox. An author who deleted the notification is told
+// again by the next new reaction.
+export async function notifyReaction(
+  projectId: number,
+  comment: { issueId: number; id: number; actorUserId: string | null },
+  reactorUserId: string,
+  emoji: string,
+): Promise<void> {
+  const author = comment.actorUserId;
+  if (author == null || author === reactorUserId) return;
+  if (!(await isEligibleIssueWatcher(projectId, author))) return;
+  const [told] = await db
+    .select({ id: notification.id })
+    .from(notification)
+    .where(
+      and(
+        eq(notification.userId, author),
+        eq(notification.type, 'reacted'),
+        eq(notification.sourceActivityId, comment.id),
+        eq(notification.actorUserId, reactorUserId),
+      ),
+    )
+    .limit(1);
+  if (told) return;
+  await insertNotifications(
+    [
+      {
+        userId: author,
+        projectId,
+        issueId: comment.issueId,
+        sourceActivityId: comment.id,
+        type: 'reacted',
+        actorUserId: reactorUserId,
+        reactionEmoji: emoji,
+      },
+    ],
     comment.id,
   );
 }
@@ -317,6 +381,8 @@ export interface NotificationRow {
   // Only a 'state_changed' event has them, and only while its activity row lives.
   fromState: string | null;
   toState: string | null;
+  // Only a 'reacted' event has it.
+  reactionEmoji: string | null;
 }
 
 export interface NotificationCursor {
@@ -335,6 +401,19 @@ export interface NotificationFilters {
   projectId?: number;
   includeRead?: boolean;
   includeSnoozed?: boolean;
+  // Keeps only projects an MCP call may reach: the project and its team both have MCP on.
+  mcpOnly?: boolean;
+}
+
+function mcpReachable() {
+  return inArray(
+    notification.projectId,
+    db
+      .select({ id: project.id })
+      .from(project)
+      .innerJoin(team, eq(team.id, project.teamId))
+      .where(and(eq(project.mcpEnabled, true), eq(team.mcpEnabled, true))),
+  );
 }
 
 function notificationConditions(userId: string, f: NotificationFilters) {
@@ -343,6 +422,7 @@ function notificationConditions(userId: string, f: NotificationFilters) {
   if (f.fromUserId) conds.push(eq(notification.actorUserId, f.fromUserId));
   if (f.projectId != null) conds.push(eq(notification.projectId, f.projectId));
   if (f.includeRead === false) conds.push(isNull(notification.readAt));
+  if (f.mcpOnly) conds.push(mcpReachable());
   if (!f.includeSnoozed)
     conds.push(or(isNull(notification.snoozedUntil), lt(notification.snoozedUntil, sql`now()`))!);
   return conds;
@@ -370,6 +450,7 @@ function mapRow(r: {
   projectKey: string;
   projectName: string;
   payload: ActivityPayload | null;
+  reactionEmoji: string | null;
 }): NotificationRow {
   const stateChange = r.type === 'state_changed';
   return {
@@ -394,16 +475,15 @@ function mapRow(r: {
     projectName: r.projectName,
     fromState: stateChange ? (r.payload?.from?.value ?? null) : null,
     toState: stateChange ? (r.payload?.to?.value ?? null) : null,
+    reactionEmoji: r.reactionEmoji,
   };
 }
 
 // The document of a notification, joined only while the user may still open it: a page
-// made private after it mentioned someone is its owner's alone.
+// made private after it mentioned someone is hidden from them unless it is shared with
+// them.
 function visibleDocument(userId: string) {
-  return and(
-    eq(projectDocument.id, notification.documentId),
-    or(eq(projectDocument.isPrivate, false), eq(projectDocument.ownerUserId, userId)),
-  );
+  return and(eq(projectDocument.id, notification.documentId), documentVisibleTo(userId));
 }
 
 // A notification whose issue or document the user can still see.
@@ -452,6 +532,7 @@ export async function listNotifications(
       projectKey: project.key,
       projectName: project.name,
       payload: issueActivity.payload,
+      reactionEmoji: notification.reactionEmoji,
     })
     .from(notification)
     .innerJoin(
@@ -478,13 +559,18 @@ export async function listNotifications(
 
 // The number of unread, non-snoozed notifications for the inbox badge, optionally
 // scoped to one project. Counts only what listNotifications shows.
-export async function unreadCount(userId: string, projectId?: number): Promise<number> {
+export async function unreadCount(
+  userId: string,
+  projectId?: number,
+  mcpOnly = false,
+): Promise<number> {
   const conds = [
     eq(notification.userId, userId),
     isNull(notification.readAt),
     or(isNull(notification.snoozedUntil), lt(notification.snoozedUntil, sql`now()`)),
   ];
   if (projectId != null) conds.push(eq(notification.projectId, projectId));
+  if (mcpOnly) conds.push(mcpReachable());
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(notification)
@@ -503,11 +589,18 @@ export async function setNotificationRead(
   userId: string,
   id: number,
   read: boolean,
+  mcpOnly = false,
 ): Promise<boolean> {
   const rows = await db
     .update(notification)
     .set({ readAt: read ? sql`now()` : null })
-    .where(and(eq(notification.id, id), eq(notification.userId, userId)))
+    .where(
+      and(
+        eq(notification.id, id),
+        eq(notification.userId, userId),
+        mcpOnly ? mcpReachable() : undefined,
+      ),
+    )
     .returning({ id: notification.id });
   return rows.length > 0;
 }

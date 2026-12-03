@@ -26,8 +26,11 @@ const db = drizzle(migrationClient);
 const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url));
 
 // A build's own tables, kept apart from the core's: its migrations folder, applied after
-// the core's under the same lock and backup, with a bookkeeping table of its own.
-const buildFolder = process.env.BUILD_MIGRATIONS_DIR;
+// the core's under the same lock and backup, with a bookkeeping table of its own. The
+// Cambray build's folder is the default, so every database this code migrates gets its
+// tables without an environment variable.
+const buildFolder =
+  process.env.BUILD_MIGRATIONS_DIR || fileURLToPath(new URL('../cambray', import.meta.url));
 const BUILD_TABLE = '__build_migrations';
 const readJournal = (folder: string) =>
   JSON.parse(readFileSync(`${folder}/meta/_journal.json`, 'utf8'));
@@ -72,8 +75,8 @@ const journal = readJournal(migrationsFolder);
 
 // drizzle applies only the migrations newer than the newest one it has recorded. A
 // recorded migration whose timestamp is in no journal entry was renumbered away (Cambray's
-// migrations, folded into one re-runnable migration each time upstream took their
-// numbers), and left in place it would hide every upstream migration older than it. Such
+// migrations, which were kept in the core folder until v1.13 and are now in the build
+// folder), and left in place it would hide every upstream migration older than it. Such
 // records are left out of the pending count here and deleted once the backup is written:
 // the dump then still holds the ledger the previous release expects, so restoring it
 // does not make that release re-run migrations of its own that are not re-runnable.
