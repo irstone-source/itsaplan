@@ -55,7 +55,7 @@ export const entryParams = t.Object({ projectKey: t.String(), entryId: t.Numeric
 
 export const linkEntryBody = t.Object({
   issueId: t.Nullable(
-    t.Integer({ description: 'The ticket the time belongs to, or null to unlink.' }),
+    t.Integer({ description: 'The issue the time belongs to, or null to unlink.' }),
   ),
 });
 

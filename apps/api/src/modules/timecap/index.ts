@@ -76,8 +76,8 @@ export const timecapRoutes = new Elysia({ name: 'timecap', detail: { tags: ['Tim
         description:
           'Upserts by sourceKey. A confirmed or ignored block is never changed; a pending ' +
           'one takes the new facts and a fresh suggestion. A block with issueId is stored ' +
-          'confirmed to that ticket and logged on it; it is skipped when the caller cannot ' +
-          'edit the ticket, and stored pending when its week has closed.',
+          'confirmed to that issue and logged on it; it is skipped when the caller cannot ' +
+          'edit the issue, and stored pending when its week has closed.',
       },
     },
   )
@@ -92,13 +92,13 @@ export const timecapRoutes = new Elysia({ name: 'timecap', detail: { tags: ['Tim
       body: agentTicketBody,
       response: { 201: AgentTicketResponse, ...commonErrors, ...errors(409) },
       detail: {
-        summary: 'Create a ticket for new work found in a sweep',
+        summary: 'Create an issue for new work found in a sweep',
         description:
-          "Creates the ticket in the project's first unstarted column, assigned to the caller " +
+          "Creates the issue in the project's first unstarted column, assigned to the caller " +
           'and labelled "Scope change" (the label is made when the project has none). ' +
           'An @ in the title mentions no one.',
         ...requiresPermission(['work_items', 'create']),
-        ...mcpTool('create_scope_change_ticket'),
+        ...mcpTool('create_scope_change_issue'),
       },
     },
   )
@@ -116,11 +116,11 @@ export const timecapRoutes = new Elysia({ name: 'timecap', detail: { tags: ['Tim
   .get('/me/time/open-tickets', ({ user }) => listOpenTickets(requireUser(user).id), {
     response: { 200: OpenTicketsResponse, ...errors(401) },
     detail: {
-      summary: "List the viewer's open tickets",
+      summary: "List the viewer's open issues",
       description:
-        'Tickets assigned to the viewer in an unstarted or started column, across the ' +
+        'Issues assigned to the viewer in an unstarted or started column, across the ' +
         'projects they can reach, at most 200.',
-      ...mcpTool('list_my_open_tickets'),
+      ...mcpTool('list_my_open_issues'),
     },
   })
   .get('/me/time', ({ user, query }) => getMyDay(requireUser(user), query.date ?? yesterday()), {
@@ -129,7 +129,7 @@ export const timecapRoutes = new Elysia({ name: 'timecap', detail: { tags: ['Tim
     detail: {
       summary: "Get the viewer's captured time for a day",
       description:
-        "The day's blocks (Europe/London), each with its suggested ticket or client and " +
+        "The day's blocks (Europe/London), each with its suggested issue or client and " +
         'its allocation, the totals, and the devices the agent reports from. Defaults to yesterday.',
       ...mcpTool('get_my_time'),
     },
@@ -151,8 +151,8 @@ export const timecapRoutes = new Elysia({ name: 'timecap', detail: { tags: ['Tim
       detail: {
         summary: 'Confirm, ignore or reset a block',
         description:
-          'confirm takes the ticket and initiative given, else the suggestion, and logs the ' +
-          'time on the ticket. remember also makes a personal rule from the block. A block ' +
+          'confirm takes the issue and initiative given, else the suggestion, and logs the ' +
+          'time on the issue. remember also makes a personal rule from the block. A block ' +
           'of a past week is locked (403).',
         ...mcpTool('allocate_time_block'),
       },
@@ -179,9 +179,9 @@ export const timecapRoutes = new Elysia({ name: 'timecap', detail: { tags: ['Tim
       body: captureBody,
       response: { 200: TimeBlockResponse, ...commonErrors, ...errors(409) },
       detail: {
-        summary: 'Create a ticket from a block',
+        summary: 'Create an issue from a block',
         description:
-          'Creates the ticket in the project, assigned to the viewer, and confirms the block to it.',
+          'Creates the issue in the project, assigned to the viewer, and confirms the block to it.',
         ...mcpTool('capture_task_from_time'),
       },
     },
@@ -220,7 +220,7 @@ export const timecapRoutes = new Elysia({ name: 'timecap', detail: { tags: ['Tim
       detail: {
         summary: 'Add a personal time rule',
         description:
-          'A block whose field contains the pattern is suggested the ticket or initiative, or ignored.',
+          'A block whose field contains the pattern is suggested the issue or initiative, or ignored.',
         ...mcpTool('add_time_rule'),
       },
     },
@@ -257,7 +257,7 @@ export const timecapTeamRoutes = new Elysia({
         description:
           'Each member, their devices, their confirmed and pending seconds this week, and ' +
           'the week of weekStart (a Monday, default this week) across all their projects: ' +
-          'ticket sessions, swept and new work, internal and unclear time.',
+          'issue sessions, swept and new work, internal and unclear time.',
       },
     },
   )
@@ -270,7 +270,7 @@ export const timecapTeamRoutes = new Elysia({
       response: { 200: TimeRuleResponse, ...commonErrors },
       detail: {
         summary: 'Make one of your rules a team rule',
-        description: "The rule's ticket or initiative must belong to this project.",
+        description: "The rule's issue or initiative must belong to this project.",
       },
     },
   );

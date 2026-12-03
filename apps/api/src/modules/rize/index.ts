@@ -63,7 +63,7 @@ export const timeRoutes = new Elysia({ name: 'time', detail: { tags: ['Time'] } 
         summary: "Get a project's tracked time",
         description:
           'The month of time tracked in Rize: each client initiative against its monthly ' +
-          'limit (flag at 60%, stop at 70%), and the entries not tied to a ticket.',
+          'limit (flag at 60%, stop at 70%), and the entries not tied to an issue.',
         ...mcpTool('get_tracked_time'),
       },
     },
@@ -87,8 +87,8 @@ export const timeRoutes = new Elysia({ name: 'time', detail: { tags: ['Time'] } 
       permission: ['work_items', 'edit'],
       response: { 204: t.Void(), ...commonErrors },
       detail: {
-        summary: 'Tie a time entry to a ticket',
-        description: 'Ties a tracked Rize entry to a ticket by hand; later syncs keep the link.',
+        summary: 'Tie a time entry to an issue',
+        description: 'Ties a tracked Rize entry to an issue by hand; later syncs keep the link.',
         ...mcpTool('link_time_entry'),
       },
     },
