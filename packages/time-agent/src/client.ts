@@ -23,8 +23,29 @@ export interface UploadResult {
   skipped: number;
 }
 
-// A block sent from a docket carries the ticket it was worked on.
+// A block sent from a docket or a sweep carries the ticket it was worked on.
 export type OutgoingBlock = Block & { issueId?: number };
+
+// Follows OpenTicketsResponse in apps/api/src/modules/timecap/model.ts.
+export interface OpenTicket {
+  id: number;
+  identifier: string;
+  title: string;
+  projectKey: string;
+}
+
+export interface ProjectOption {
+  key: string;
+  // How a route names the project: '<team>.<key>'.
+  ref: string;
+  name: string;
+}
+
+export interface DayTotal {
+  date: string;
+  internalSeconds: number;
+  unclearSeconds: number;
+}
 
 export interface Issue {
   id: number;
@@ -74,7 +95,7 @@ const BACKOFF_MS = 1000;
 
 export class AuthError extends Error {
   constructor() {
-    super('Plan rejected the API key (401) — run: plan-time setup');
+    super('Plan rejected the API key (401). Run: plan-time setup');
   }
 }
 
@@ -265,6 +286,34 @@ export class PlanClient {
         bytes: body.byteLength,
       },
     );
+  }
+
+  async openTickets(): Promise<OpenTicket[]> {
+    return this.request<OpenTicket[]>('GET', '/me/time/open-tickets', 'read: your open tickets');
+  }
+
+  async projects(): Promise<ProjectOption[]> {
+    const rows = await this.request<ProjectOption[]>('GET', '/projects', 'read: your projects');
+    return rows.map((p) => ({ key: p.key, ref: p.ref, name: p.name }));
+  }
+
+  async createTicket(projectKey: string, title: string): Promise<IssueRef & { title: string }> {
+    return this.send('POST', '/time/agent/tickets', `new ticket in ${projectKey}`, {
+      projectKey,
+      title,
+    });
+  }
+
+  async dayTotals(
+    device: string,
+    sweepId: string,
+    days: DayTotal[],
+  ): Promise<{ inserted: number; skipped: number }> {
+    return this.send('POST', '/time/agent/day-totals', `day totals for ${days.length} days`, {
+      device,
+      sweepId,
+      days,
+    });
   }
 
   async createDocket(issue: IssueRef, docket: NewDocket): Promise<StampedDocket> {

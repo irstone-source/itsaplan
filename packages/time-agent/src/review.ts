@@ -31,17 +31,12 @@ export interface ReviewInput {
 export type Outcome = 'complete' | 'blocked';
 
 export type Decision =
-  | { approved: false; reason: 'cancelled' | 'timeout' }
+  | Closed
   | { approved: true; blocks: string[]; shots: string[]; outcome: Outcome; evidence: string };
 
-export interface Review {
-  url: string;
-  port: number;
-  token: string;
-  decision: Promise<Decision>;
-}
+export type Review = Served<Exclude<Decision, Closed>>;
 
-function esc(value: string): string {
+export function esc(value: string): string {
   return value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
@@ -60,7 +55,7 @@ function page(input: ReviewInput, token: string): string {
     .map(
       (b) =>
         `<tr><td><input type="checkbox" class="block" value="${esc(b.sourceKey)}" checked></td>` +
-        `<td>${esc(b.startedAt.slice(0, 10))} ${hhmm(b.startedAt)}–${hhmm(b.endedAt)}</td>` +
+        `<td>${esc(b.startedAt.slice(0, 10))} ${hhmm(b.startedAt)} to ${hhmm(b.endedAt)}</td>` +
         `<td>${minutes(b)}m</td><td>${esc(b.app)}</td><td>${esc(b.domain ?? '')}</td>` +
         `<td>${esc(b.title)}</td></tr>`,
     )
@@ -118,10 +113,10 @@ const outcome = () => (document.querySelector('input[name=outcome]:checked') || 
 function update() {
   const items = [];
   const shots = ticked('shot-box');
-  for (const s of DATA.shots) if (shots.includes(s.name)) items.push(s.name + ' — ' + s.bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
+  for (const s of DATA.shots) if (shots.includes(s.name)) items.push(s.name + ': ' + s.bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
   if (DATA.docket) {
     const bytes = DATA.docket.baseBytes + new TextEncoder().encode(evidence()).length;
-    items.push(DATA.docket.filename + ' — about ' + bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
+    items.push(DATA.docket.filename + ': about  + bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
     const id = DATA.docket.identifier;
     items.push('a stamped docket on ' + id + (outcome() === 'blocked' ? '; ' + id + ' stays open' : ' (sent to a lead for review)'));
   }
@@ -174,12 +169,28 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 }
 
-export async function startReview(input: ReviewInput): Promise<Review> {
+export type Closed = { approved: false; reason: 'cancelled' | 'timeout' };
+
+export interface Served<T> {
+  url: string;
+  port: number;
+  token: string;
+  decision: Promise<T | Closed>;
+}
+
+export interface ServeInput<T> {
+  html: (token: string) => string;
+  shots?: Shot[];
+  // The decision from the posted body, or why the body is refused (400).
+  approve: (body: Record<string, unknown>) => Promise<T | { error: string }>;
+  timeoutMs?: number;
+}
+
+export async function serveReview<T extends object>(input: ServeInput<T>): Promise<Served<T>> {
   const token = randomBytes(24).toString('hex');
-  const shots = new Map(input.shots.map((s) => [s.name, s]));
-  const keys = new Set(input.blocks.map((b) => b.sourceKey));
-  let decide: (d: Decision) => void = () => {};
-  const decision = new Promise<Decision>((resolve) => {
+  const shots = new Map((input.shots ?? []).map((s) => [s.name, s]));
+  let decide: (d: T | Closed) => void = () => {};
+  const decision = new Promise<T | Closed>((resolve) => {
     decide = resolve;
   });
 
@@ -195,7 +206,7 @@ export async function startReview(input: ReviewInput): Promise<Review> {
         'cache-control': 'no-store',
         'referrer-policy': 'no-referrer',
       });
-      res.end(page(input, token));
+      res.end(input.html(token));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/shot') {
@@ -210,19 +221,13 @@ export async function startReview(input: ReviewInput): Promise<Review> {
     }
     if (req.method === 'POST' && url.pathname === '/approve') {
       const body = JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;
-      const evidence = typeof body.evidence === 'string' ? body.evidence.slice(0, 20_000) : '';
-      if (input.docket && !evidence.trim()) {
-        res.writeHead(400, DONE_HEADERS).end('{"error":"evidence required"}');
+      const result = await input.approve(body);
+      if ('error' in result) {
+        res.writeHead(400, DONE_HEADERS).end(JSON.stringify({ error: result.error }));
         return;
       }
       res.writeHead(200, DONE_HEADERS).end('{"ok":true}');
-      decide({
-        approved: true,
-        blocks: strings(body.blocks).filter((k) => keys.has(k)),
-        shots: strings(body.shots).filter((n) => shots.has(n)),
-        outcome: body.outcome === 'blocked' ? 'blocked' : 'complete',
-        evidence,
-      });
+      decide(result);
       return;
     }
     if (req.method === 'POST' && url.pathname === '/cancel') {
@@ -255,4 +260,25 @@ export async function startReview(input: ReviewInput): Promise<Review> {
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;
   return { url: `http://127.0.0.1:${port}/?token=${token}`, port, token, decision };
+}
+
+export function startReview(input: ReviewInput): Promise<Review> {
+  const shots = new Set(input.shots.map((s) => s.name));
+  const keys = new Set(input.blocks.map((b) => b.sourceKey));
+  return serveReview<Exclude<Decision, Closed>>({
+    html: (token) => page(input, token),
+    shots: input.shots,
+    timeoutMs: input.timeoutMs,
+    approve: async (body) => {
+      const evidence = typeof body.evidence === 'string' ? body.evidence.slice(0, 20_000) : '';
+      if (input.docket && !evidence.trim()) return { error: 'evidence required' };
+      return {
+        approved: true,
+        blocks: strings(body.blocks).filter((k) => keys.has(k)),
+        shots: strings(body.shots).filter((n) => shots.has(n)),
+        outcome: body.outcome === 'blocked' ? 'blocked' : 'complete',
+        evidence,
+      };
+    },
+  });
 }

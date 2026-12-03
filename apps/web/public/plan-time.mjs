@@ -317,7 +317,7 @@ async function saveConfig(config) {
 async function requireConfig() {
   const config = await loadConfig();
   if (!config || !config.url || !config.device) {
-    throw new Error('plan-time is not set up yet — run: plan-time setup');
+    throw new Error('plan-time is not set up yet. Run: plan-time setup');
   }
   return config;
 }
@@ -342,7 +342,7 @@ var BACKOFF_MS = 1000;
 
 class AuthError extends Error {
   constructor() {
-    super('Plan rejected the API key (401) — run: plan-time setup');
+    super('Plan rejected the API key (401). Run: plan-time setup');
   }
 }
 
@@ -489,6 +489,26 @@ class PlanClient {
         bytes: body.byteLength,
       },
     );
+  }
+  async openTickets() {
+    return this.request('GET', '/me/time/open-tickets', 'read: your open tickets');
+  }
+  async projects() {
+    const rows = await this.request('GET', '/projects', 'read: your projects');
+    return rows.map((p) => ({ key: p.key, ref: p.ref, name: p.name }));
+  }
+  async createTicket(projectKey, title) {
+    return this.send('POST', '/time/agent/tickets', `new ticket in ${projectKey}`, {
+      projectKey,
+      title,
+    });
+  }
+  async dayTotals(device, sweepId, days) {
+    return this.send('POST', '/time/agent/day-totals', `day totals for ${days.length} days`, {
+      device,
+      sweepId,
+      days,
+    });
   }
   async createDocket(issue, docket) {
     return this.send(
@@ -649,7 +669,7 @@ function page(input, token) {
     .map(
       (b) =>
         `<tr><td><input type="checkbox" class="block" value="${esc(b.sourceKey)}" checked></td>` +
-        `<td>${esc(b.startedAt.slice(0, 10))} ${hhmm(b.startedAt)}–${hhmm(b.endedAt)}</td>` +
+        `<td>${esc(b.startedAt.slice(0, 10))} ${hhmm(b.startedAt)} to ${hhmm(b.endedAt)}</td>` +
         `<td>${minutes(b)}m</td><td>${esc(b.app)}</td><td>${esc(b.domain ?? '')}</td>` +
         `<td>${esc(b.title)}</td></tr>`,
     )
@@ -707,10 +727,10 @@ const outcome = () => (document.querySelector('input[name=outcome]:checked') || 
 function update() {
   const items = [];
   const shots = ticked('shot-box');
-  for (const s of DATA.shots) if (shots.includes(s.name)) items.push(s.name + ' — ' + s.bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
+  for (const s of DATA.shots) if (shots.includes(s.name)) items.push(s.name + ': ' + s.bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
   if (DATA.docket) {
     const bytes = DATA.docket.baseBytes + new TextEncoder().encode(evidence()).length;
-    items.push(DATA.docket.filename + ' — about ' + bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
+    items.push(DATA.docket.filename + ': about  + bytes.toLocaleString('en-GB') + ' bytes, attached to ' + DATA.docket.identifier);
     const id = DATA.docket.identifier;
     items.push('a stamped docket on ' + id + (outcome() === 'blocked' ? '; ' + id + ' stays open' : ' (sent to a lead for review)'));
   }
@@ -759,10 +779,9 @@ function readBody(req) {
 function strings(value) {
   return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
 }
-async function startReview(input) {
+async function serveReview(input) {
   const token = randomBytes(24).toString('hex');
-  const shots = new Map(input.shots.map((s) => [s.name, s]));
-  const keys = new Set(input.blocks.map((b) => b.sourceKey));
+  const shots = new Map((input.shots ?? []).map((s) => [s.name, s]));
   let decide = () => {};
   const decision = new Promise((resolve2) => {
     decide = resolve2;
@@ -779,7 +798,7 @@ async function startReview(input) {
         'cache-control': 'no-store',
         'referrer-policy': 'no-referrer',
       });
-      res.end(page(input, token));
+      res.end(input.html(token));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/shot') {
@@ -794,19 +813,13 @@ async function startReview(input) {
     }
     if (req.method === 'POST' && url.pathname === '/approve') {
       const body = JSON.parse((await readBody(req)) || '{}');
-      const evidence = typeof body.evidence === 'string' ? body.evidence.slice(0, 20000) : '';
-      if (input.docket && !evidence.trim()) {
-        res.writeHead(400, DONE_HEADERS).end('{"error":"evidence required"}');
+      const result = await input.approve(body);
+      if ('error' in result) {
+        res.writeHead(400, DONE_HEADERS).end(JSON.stringify({ error: result.error }));
         return;
       }
       res.writeHead(200, DONE_HEADERS).end('{"ok":true}');
-      decide({
-        approved: true,
-        blocks: strings(body.blocks).filter((k) => keys.has(k)),
-        shots: strings(body.shots).filter((n) => shots.has(n)),
-        outcome: body.outcome === 'blocked' ? 'blocked' : 'complete',
-        evidence,
-      });
+      decide(result);
       return;
     }
     if (req.method === 'POST' && url.pathname === '/cancel') {
@@ -838,6 +851,26 @@ async function startReview(input) {
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;
   return { url: `http://127.0.0.1:${port}/?token=${token}`, port, token, decision };
+}
+function startReview(input) {
+  const shots = new Set(input.shots.map((s) => s.name));
+  const keys = new Set(input.blocks.map((b) => b.sourceKey));
+  return serveReview({
+    html: (token) => page(input, token),
+    shots: input.shots,
+    timeoutMs: input.timeoutMs,
+    approve: async (body) => {
+      const evidence = typeof body.evidence === 'string' ? body.evidence.slice(0, 20000) : '';
+      if (input.docket && !evidence.trim()) return { error: 'evidence required' };
+      return {
+        approved: true,
+        blocks: strings(body.blocks).filter((k) => keys.has(k)),
+        shots: strings(body.shots).filter((n) => shots.has(n)),
+        outcome: body.outcome === 'blocked' ? 'blocked' : 'complete',
+        evidence,
+      };
+    },
+  });
 }
 
 // src/store.ts
@@ -920,6 +953,19 @@ async function removeFromOutbox(blocks) {
     if (kept.length === 0) await rm(path, { force: true });
     else await writeJson(path, kept);
   }
+}
+function sweepPath() {
+  return join5(dataDir(), 'sweep.json');
+}
+function readSweep() {
+  return readJson(sweepPath());
+}
+async function saveSweep(sweep) {
+  await ensureDir(dataDir());
+  await writeJson(sweepPath(), sweep);
+}
+async function deleteSweep() {
+  await rm(sweepPath(), { force: true });
 }
 function sessionsDir() {
   return join5(dataDir(), 'sessions');
@@ -1210,9 +1256,7 @@ function screenshotter(deps) {
 async function startSession(deps, identifier, agent) {
   const open = await openSession();
   if (open) {
-    throw new Error(
-      `a session for ${open.identifier} is already open — finish or discard it first`,
-    );
+    throw new Error(`a session for ${open.identifier} is already open; finish or discard it first`);
   }
   const issue = await deps.client.issue(identifier);
   const { key, number } = parseIdentifier(issue.identifier);
@@ -1454,7 +1498,7 @@ function docketFilename(session, endedAt) {
 async function finishSession(deps, config, identifier, options) {
   const session = await openSession();
   if (!session || session.identifier.toUpperCase() !== identifier.trim().toUpperCase()) {
-    throw new Error(`no open session for ${identifier} — run: plan-time status`);
+    throw new Error(`no open session for ${identifier}. Run: plan-time status`);
   }
   let decision = null;
   let attach = session.attach ?? null;
@@ -1527,7 +1571,11 @@ async function finishSession(deps, config, identifier, options) {
     if (attach.blocks.length) {
       await deps.client.uploadBlocks(
         config.device,
-        attach.blocks.map((b) => ({ ...b, issueId: session.issueId })),
+        attach.blocks.map((b) => ({
+          ...b,
+          detail: { ...b.detail, via: 'session' },
+          issueId: session.issueId,
+        })),
       );
       deps.log(`sent ${attach.blocks.length} time blocks against ${session.identifier}`);
     }
@@ -1557,6 +1605,9 @@ async function pauseSession(paused, now) {
   await saveSession(session);
   return session;
 }
+
+// src/sweep.ts
+import { randomBytes as randomBytes3 } from 'node:crypto';
 
 // src/calls.ts
 import { access as access2 } from 'node:fs/promises';
@@ -1799,7 +1850,7 @@ function describe(block) {
   const minutes2 = Math.round((Date.parse(block.endedAt) - Date.parse(block.startedAt)) / 60000);
   return (
     `${block.startedAt.slice(0, 16)} ${String(minutes2).padStart(4)}m ${block.app}` +
-    `${block.domain ? ` (${block.domain})` : ''} — ${block.title}`
+    `${block.domain ? ` (${block.domain})` : ''}: ${block.title}`
   );
 }
 async function sync(config, apiKey, options) {
@@ -1822,7 +1873,7 @@ async function sync(config, apiKey, options) {
       perSource.set(id, blocks);
     }
   } else {
-    log('ActivityWatch is not running at http://localhost:5600 — no activity read');
+    log('ActivityWatch is not running at http://localhost:5600, so no activity was read');
   }
   if (options.calls) {
     if (process.platform !== 'darwin') log('--calls works on macOS only');
@@ -1838,60 +1889,354 @@ async function sync(config, apiKey, options) {
   const waiting = (await readOutbox()).length;
   log(
     all.length
-      ? `${all.length} blocks held on this computer, ${waiting} waiting — run: plan-time review`
+      ? `${all.length} blocks held on this computer, ${waiting} waiting. Run: plan-time review`
       : 'nothing new',
   );
   for (const id of perSource.keys()) config.cursor[id] = now.toISOString();
   await saveConfig(config);
   return { awOk, blocks: all.length, queued: all.length };
 }
+
+// src/sweep.ts
+var PILES = ['ticket', 'new', 'internal', 'personal', 'unclear'];
+var DAY_SECONDS = 86400;
+var TOTALS_MAX_AGE_DAYS = 7;
+var MAX_TITLE = 300;
+var TICKET_REF = /\b([A-Z][A-Z0-9]{1,9})-(\d+)\b/g;
+var LONDON = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/London',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+function londonDay(at) {
+  return LONDON.format(typeof at === 'string' ? new Date(at) : at);
+}
+function seconds(block) {
+  return Math.max(0, Math.round((Date.parse(block.endedAt) - Date.parse(block.startedAt)) / 1000));
+}
+function groupRows(blocks) {
+  const groups = new Map();
+  const sorted = [...blocks].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  for (const block of sorted) {
+    const day = londonDay(block.startedAt);
+    const key = JSON.stringify([day, block.app, block.domain]);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        id: `r${groups.size}`,
+        day,
+        app: block.app,
+        domain: block.domain,
+        blocks: [],
+        ref: null,
+      };
+      groups.set(key, group);
+    }
+    group.blocks.push(block);
+    if (!group.ref) {
+      const match = [...block.title.matchAll(TICKET_REF)][0];
+      if (match) group.ref = `${match[1]}-${match[2]}`;
+    }
+  }
+  return [...groups.values()].sort(
+    (a, b) => a.day.localeCompare(b.day) || a.app.localeCompare(b.app),
+  );
+}
+function hhmm2(iso) {
+  return iso.slice(11, 16);
+}
+function page2(groups, tickets, projects, device, oldest) {
+  const rows = groups
+    .map((g) => {
+      const total = Math.round(g.blocks.reduce((sum, b) => sum + seconds(b), 0) / 60);
+      const blocks = g.blocks
+        .map(
+          (b) =>
+            `<tr><td>${hhmm2(b.startedAt)} to ${hhmm2(b.endedAt)} UTC</td><td>${Math.round(seconds(b) / 60)}m</td><td>${esc(b.title)}</td></tr>`,
+        )
+        .join('');
+      return `<section class="row" data-id="${g.id}">
+<div class="head"><strong>${esc(g.day)}</strong> ${esc(g.app)}${g.domain ? ` (${esc(g.domain)})` : ''} · ${total}m · ${g.blocks.length} block${g.blocks.length === 1 ? '' : 's'}</div>
+<div class="pick"><select class="pile"><option value="">Choose a pile</option><option value="ticket">Client work, existing ticket</option><option value="new">Client work, new ticket</option><option value="internal">Internal / admin</option><option value="personal">Personal / break</option><option value="unclear">Unclear</option></select>
+<span class="for-ticket" hidden><input class="ticket" list="tickets" placeholder="CON-12" size="12"></span>
+<span class="for-new" hidden><select class="project"><option value="">Project</option>${projects.map((p) => `<option value="${esc(p.ref)}">${esc(p.key)} ${esc(p.name)}</option>`).join('')}</select> <input class="title" maxlength="${MAX_TITLE}" placeholder="Ticket title" size="40"></span></div>
+<details><summary>Blocks (window titles stay on this computer)</summary><table>${blocks}</table></details>
+</section>`;
+    })
+    .join('');
+  const data = JSON.stringify({
+    rows: groups.map((g) => ({
+      id: g.id,
+      day: g.day,
+      ref: g.ref,
+      count: g.blocks.length,
+      seconds: g.blocks.reduce((sum, b) => sum + seconds(b), 0),
+    })),
+    tickets: tickets.map((t) => t.identifier),
+    oldest,
+  }).replace(/</g, '\\u003c');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>plan-time sweep</title>
+<style>
+body{font:14px/1.45 system-ui,sans-serif;margin:0 auto;max-width:1100px;padding:16px;color:#1b1b1b;background:#fff}
+.banner{background:#e7f6ec;border:1px solid #86c99b;padding:10px 14px;border-radius:6px;font-weight:600}
+.row{border-bottom:1px solid #ddd;padding:8px 0}.pick{margin:6px 0;display:flex;flex-wrap:wrap;gap:8px}
+table{border-collapse:collapse;width:100%}td{border-bottom:1px solid #eee;padding:2px 6px;vertical-align:top}
+.uploads{background:#f6f6f6;border:1px solid #ddd;padding:10px 14px;border-radius:6px}
+.note{color:#8a4b00}input,select{font:inherit}
+button{font:inherit;padding:8px 18px;margin-right:8px;cursor:pointer}
+</style></head><body>
+<p class="banner">Nothing has been sent from this computer.</p>
+<h1>Time waiting on ${esc(device)}</h1>
+<p>Put each row in a pile. Window titles are never sent. Internal and unclear time is sent as one total per day. Personal time is deleted from this computer and never sent.</p>
+<datalist id="tickets">${tickets.map((t) => `<option value="${esc(t.identifier)}">${esc(t.identifier)} ${esc(t.title)}</option>`).join('')}</datalist>
+<p><button id="rest">Set the rest to Internal</button></p>
+${rows}
+<h2>What Send will upload</h2>
+<div class="uploads"><ul id="uploads"></ul></div>
+<p class="note" id="need"></p>
+<p><button id="go" disabled>Send</button><button id="cancel">Cancel</button></p>
+<script>
+const DATA = ${data};
+const TOKEN = new URLSearchParams(location.search).get('token');
+const rowEl = (id) => document.querySelector('.row[data-id="' + id + '"]');
+const field = (id, cls) => rowEl(id).querySelector('.' + cls).value.trim();
+const hm = (s) => Math.floor(s / 3600) + ':' + String(Math.round((s % 3600) / 60)).padStart(2, '0');
+for (const r of DATA.rows) if (r.ref) { rowEl(r.id).querySelector('.pile').value = 'ticket'; rowEl(r.id).querySelector('.ticket').value = r.ref; }
+function choice(r) {
+  const pile = field(r.id, 'pile');
+  if (pile === 'ticket') return { pile, ticket: field(r.id, 'ticket').toUpperCase() };
+  if (pile === 'new') return { pile, project: field(r.id, 'project'), title: field(r.id, 'title') };
+  return { pile };
+}
+function missing(c) {
+  if (!c.pile) return 'Choose a pile for every row.';
+  if (c.pile === 'ticket' && !/^[A-Z][A-Z0-9]*-\\d+$/.test(c.ticket)) return 'Choose or type a ticket like CON-12 for every client work row.';
+  if (c.pile === 'new' && (!c.project || !c.title)) return 'Choose a project and write a title for every new ticket.';
+  return '';
+}
+function update() {
+  const items = [];
+  const totals = {};
+  const tickets = {};
+  let personal = 0;
+  let need = '';
+  for (const r of DATA.rows) {
+    const el = rowEl(r.id);
+    const c = choice(r);
+    el.querySelector('.for-ticket').hidden = c.pile !== 'ticket';
+    el.querySelector('.for-new').hidden = c.pile !== 'new';
+    need = need || missing(c);
+    if (c.pile === 'personal') personal += r.count;
+    if (c.pile === 'internal' || c.pile === 'unclear') {
+      if (r.day < DATA.oldest) continue;
+      const t = (totals[r.day] = totals[r.day] || { internal: 0, unclear: 0 });
+      t[c.pile] += r.seconds;
+    }
+    if ((c.pile === 'ticket' && c.ticket) || (c.pile === 'new' && c.project && c.title)) {
+      const key = c.pile === 'ticket' ? c.ticket : 'a new ticket in ' + c.project + ' titled "' + c.title + '" (label Scope change)';
+      tickets[key] = (tickets[key] || 0) + r.count;
+    }
+  }
+  for (const [key, n] of Object.entries(tickets)) {
+    if (key.startsWith('a new ticket')) items.push(key);
+    items.push(n + ' time block' + (n === 1 ? '' : 's') + ' logged against ' + (key.startsWith('a new ticket') ? 'that ticket' : key) + ': start, end, app and site, no window title');
+  }
+  for (const [day, t] of Object.entries(totals).sort()) items.push(day + ': internal ' + hm(t.internal) + ', unclear ' + hm(t.unclear) + ' (one total for the day)');
+  if (personal) items.push(personal + ' personal block' + (personal === 1 ? '' : 's') + ': deleted from this computer, not sent');
+  if (DATA.rows.some((r) => r.day < DATA.oldest)) items.push('Internal and unclear time from before ' + DATA.oldest + ' is deleted, not sent');
+  const list = document.getElementById('uploads');
+  list.innerHTML = '';
+  for (const text of items) { const li = document.createElement('li'); li.textContent = text; list.append(li); }
+  document.getElementById('need').textContent = need;
+  document.getElementById('go').disabled = !!need;
+}
+document.addEventListener('change', update);
+document.addEventListener('input', update);
+update();
+document.getElementById('rest').onclick = () => {
+  for (const r of DATA.rows) { const s = rowEl(r.id).querySelector('.pile'); if (!s.value) s.value = 'internal'; }
+  update();
+};
+async function post(path, body) {
+  const res = await fetch(path + '?token=' + encodeURIComponent(TOKEN), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.ok) { document.body.innerHTML = '<p class="banner">Done. The terminal shows what was sent. You can close this tab.</p>'; return; }
+  const error = (await res.json().catch(() => ({}))).error;
+  document.getElementById('need').textContent = error || 'Failed: ' + res.status;
+}
+document.getElementById('go').onclick = () => {
+  const rows = {};
+  for (const r of DATA.rows) rows[r.id] = choice(r);
+  post('approve', { rows });
+};
+document.getElementById('cancel').onclick = () => post('cancel', {});
+</script></body></html>`;
+}
+async function approveSweep(groups, body, open, projects, client) {
+  const posted = body.rows && typeof body.rows === 'object' ? body.rows : {};
+  const rows = [];
+  const tickets = [];
+  for (const group of groups) {
+    const choice = posted[group.id];
+    const pile = choice?.pile;
+    if (!choice || !PILES.includes(pile)) return { error: 'Choose a pile for every row.' };
+    const row = { pile, blocks: group.blocks, issueId: null, ticket: null };
+    if (pile === 'ticket') {
+      const typed = typeof choice.ticket === 'string' ? choice.ticket.trim().toUpperCase() : '';
+      const known = open.find((t) => t.identifier.toUpperCase() === typed);
+      if (known) row.issueId = known.id;
+      else {
+        try {
+          parseIdentifier(typed);
+          row.issueId = (await client.issue(typed)).id;
+        } catch {
+          return { error: `Ticket ${typed || '(none)'} was not found.` };
+        }
+      }
+    }
+    if (pile === 'new') {
+      const project = projects.find((p) => p.ref === choice.project);
+      const title =
+        typeof choice.title === 'string' ? choice.title.replace(/\s+/g, ' ').trim() : '';
+      if (!project) return { error: 'Choose a project for every new ticket.' };
+      if (!title || title.length > MAX_TITLE) {
+        return { error: `Write a title of 1 to ${MAX_TITLE} characters for every new ticket.` };
+      }
+      let index = tickets.findIndex((t) => t.projectKey === project.ref && t.title === title);
+      if (index < 0) index = tickets.push({ projectKey: project.ref, title, created: null }) - 1;
+      row.ticket = index;
+    }
+    rows.push(row);
+  }
+  return { rows, tickets, blocksSent: false, totalsSent: false };
+}
+function dayTotals(rows, oldest) {
+  const days = new Map();
+  for (const row of rows) {
+    if (row.pile !== 'internal' && row.pile !== 'unclear') continue;
+    for (const block of row.blocks) {
+      const date = londonDay(block.startedAt);
+      if (date < oldest) continue;
+      const day = days.get(date) ?? { date, internalSeconds: 0, unclearSeconds: 0 };
+      if (row.pile === 'internal') day.internalSeconds += seconds(block);
+      else day.unclearSeconds += seconds(block);
+      days.set(date, day);
+    }
+  }
+  return [...days.values()]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((d) => ({
+      date: d.date,
+      internalSeconds: Math.min(d.internalSeconds, DAY_SECONDS),
+      unclearSeconds: Math.min(d.unclearSeconds, DAY_SECONDS),
+    }));
+}
+function outgoing(block, issueId, via) {
+  return { ...block, title: '', detail: { via }, issueId };
+}
+async function send(sweep, config, client, log, now) {
+  for (const ticket of sweep.tickets) {
+    if (ticket.created) continue;
+    const created = await client.createTicket(ticket.projectKey, ticket.title);
+    ticket.created = { id: created.id, identifier: created.identifier };
+    await saveSweep(sweep);
+    log(`created ${created.identifier} (Scope change): ${ticket.title}`);
+  }
+  const outgoingBlocks = [];
+  for (const row of sweep.rows) {
+    if (row.pile === 'ticket' && row.issueId !== null) {
+      outgoingBlocks.push(...row.blocks.map((b) => outgoing(b, row.issueId, 'sweep')));
+    }
+    if (row.pile === 'new' && row.ticket !== null) {
+      const id = sweep.tickets[row.ticket].created.id;
+      outgoingBlocks.push(...row.blocks.map((b) => outgoing(b, id, 'sweep-new')));
+    }
+  }
+  if (!sweep.blocksSent) {
+    if (outgoingBlocks.length) {
+      const result = await client.uploadBlocks(config.device, outgoingBlocks);
+      log(
+        `sent ${outgoingBlocks.length} time blocks to tickets: ${result.inserted} new, ` +
+          `${result.updated} updated, ${result.skipped} skipped`,
+      );
+    }
+    sweep.blocksSent = true;
+    await saveSweep(sweep);
+  }
+  if (!sweep.totalsSent) {
+    const oldest = londonDay(new Date(now.getTime() - TOTALS_MAX_AGE_DAYS * DAY_SECONDS * 1000));
+    const days = dayTotals(sweep.rows, oldest);
+    if (days.length) {
+      await client.dayTotals(config.device, sweep.id, days);
+      log(`sent internal and unclear totals for ${days.length} day${days.length === 1 ? '' : 's'}`);
+    }
+    sweep.totalsSent = true;
+    await saveSweep(sweep);
+  }
+  await removeFromOutbox(sweep.rows.flatMap((r) => r.blocks));
+  const personal = sweep.rows.filter((r) => r.pile === 'personal').flatMap((r) => r.blocks).length;
+  if (personal) log(`deleted ${personal} personal blocks from this computer`);
+  await deleteSweep();
+  return outgoingBlocks.length;
+}
 async function reviewOutbox(config, client, options) {
   const { log } = options;
+  const now = options.now ?? new Date();
+  const unfinished = await readSweep();
+  if (unfinished) {
+    log('finishing the sweep that stopped part way');
+    return send(unfinished, config, client, log, now);
+  }
   const blocks = await readOutbox();
   if (blocks.length === 0) {
     log('nothing waiting for review');
     return 0;
   }
-  let approved = blocks;
+  const groups = groupRows(blocks);
+  const id = randomBytes3(12).toString('hex');
+  let sweep;
   if (options.yes) {
     for (const block of blocks) log(describe(block));
-    if (options.confirm && !(await options.confirm(`Send these ${blocks.length} blocks? (y/N)`))) {
+    if (
+      options.confirm &&
+      !(await options.confirm(`Send these ${blocks.length} blocks as Unclear day totals? (y/N)`))
+    ) {
       log('nothing sent; the blocks are still waiting');
       return 0;
     }
+    sweep = {
+      id,
+      rows: groups.map((g) => ({ pile: 'unclear', blocks: g.blocks, issueId: null, ticket: null })),
+      tickets: [],
+      blocksSent: false,
+      totalsSent: false,
+    };
   } else {
-    const review = await startReview({
-      heading: `Time blocks waiting on ${config.device}`,
-      blocks,
-      shots: [],
+    const [open, projects] = await Promise.all([client.openTickets(), client.projects()]);
+    const oldest = londonDay(new Date(now.getTime() - TOTALS_MAX_AGE_DAYS * DAY_SECONDS * 1000));
+    const review = await serveReview({
+      html: () => page2(groups, open, projects, config.device, oldest),
       timeoutMs: options.reviewTimeoutMs,
+      approve: (body) => approveSweep(groups, body, open, projects, client),
     });
-    log(`review your time in your browser: ${review.url}`);
+    log(`sort your time in your browser: ${review.url}`);
     options.openUrl(review.url);
     const decision = await review.decision;
-    if (!decision.approved) {
+    if ('approved' in decision) {
       log(`nothing sent (${decision.reason}); the blocks are still waiting`);
       return 0;
     }
-    const keys = new Set(decision.blocks);
-    approved = blocks.filter((b) => keys.has(b.sourceKey));
+    sweep = { id, ...decision };
   }
-  if (approved.length) {
-    const result = await client.uploadBlocks(config.device, approved);
-    log(
-      `sent ${approved.length} blocks: ${result.inserted} new, ${result.updated} updated, ` +
-        `${result.skipped} skipped`,
-    );
-  }
-  const deleted = blocks.length - approved.length;
-  if (deleted) log(`deleted ${deleted} blocks from this computer`);
-  await removeFromOutbox(blocks);
-  return approved.length;
+  await saveSweep(sweep);
+  return send(sweep, config, client, log, now);
 }
 
 // src/cli.ts
 var WATCH_INTERVAL_MS = 15 * 60000;
-var USAGE = `plan-time ${VERSION} — records your activity as time blocks and sends to Plan
+var USAGE = `plan-time ${VERSION}: records your activity as time blocks and sends to Plan
 only what you approve
 
 Usage: plan-time <command> [options]
@@ -1902,8 +2247,10 @@ Usage: plan-time <command> [options]
                             outbox on this computer; nothing is sent
   watch [--calls]           sync every 15 minutes, in the foreground; takes the session's
                             screenshots while a session is open
-  review [--yes]            open the review page for the outbox and send what you tick;
-                            --yes lists the blocks here and sends all of them
+  review [--yes]            the end-of-day sweep: open the page that sorts the outbox into
+                            ticket, internal, personal and unclear piles, then send what
+                            each pile sends; --yes lists the blocks here and sends them
+                            all as Unclear day totals
   start <TICKET> [--agent <name>]
                             open a work session on a ticket and take a screenshot every
                             5 minutes, in the foreground
@@ -1931,7 +2278,7 @@ function log(message) {
 }
 async function requireApiKey() {
   const key = await loadApiKey();
-  if (!key) throw new Error(`no API key found in ${keyLocation()} — run: plan-time setup`);
+  if (!key) throw new Error(`no API key found in ${keyLocation()}. Run: plan-time setup`);
   return key;
 }
 var DEFAULT_API_URL = 'https://plan-api.cambray.co';
@@ -1965,7 +2312,7 @@ async function setup(urlArg) {
   log(
     awOk
       ? 'ActivityWatch is running'
-      : 'ActivityWatch is not running — start it, then: plan-time sync',
+      : 'ActivityWatch is not running. Start it, then: plan-time sync',
   );
 }
 async function runSync(flags) {
@@ -2106,7 +2453,7 @@ async function sent() {
 async function status() {
   const config = await loadConfig();
   if (!config) {
-    log(`not set up (${configPath()} missing) — run: plan-time setup`);
+    log(`not set up (${configPath()} missing). Run: plan-time setup`);
     return;
   }
   const key = await loadApiKey();

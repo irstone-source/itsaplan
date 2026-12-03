@@ -109,7 +109,7 @@ export async function saveConfig(config: Config): Promise<void> {
 export async function requireConfig(): Promise<Config> {
   const config = await loadConfig();
   if (!config || !config.url || !config.device) {
-    throw new Error('plan-time is not set up yet — run: plan-time setup');
+    throw new Error('plan-time is not set up yet. Run: plan-time setup');
   }
   return config;
 }

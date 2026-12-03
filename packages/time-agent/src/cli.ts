@@ -29,12 +29,13 @@ import {
   type ShotResult,
 } from './session';
 import { dataDir, deleteSession, isPaused, listShots, openSession, readOutbox } from './store';
-import { reviewOutbox, sync } from './sync';
+import { reviewOutbox } from './sweep';
+import { sync } from './sync';
 import { VERSION } from './version';
 
 const WATCH_INTERVAL_MS = 15 * 60_000;
 
-const USAGE = `plan-time ${VERSION} — records your activity as time blocks and sends to Plan
+const USAGE = `plan-time ${VERSION}: records your activity as time blocks and sends to Plan
 only what you approve
 
 Usage: plan-time <command> [options]
@@ -45,8 +46,10 @@ Usage: plan-time <command> [options]
                             outbox on this computer; nothing is sent
   watch [--calls]           sync every 15 minutes, in the foreground; takes the session's
                             screenshots while a session is open
-  review [--yes]            open the review page for the outbox and send what you tick;
-                            --yes lists the blocks here and sends all of them
+  review [--yes]            the end-of-day sweep: open the page that sorts the outbox into
+                            ticket, internal, personal and unclear piles, then send what
+                            each pile sends; --yes lists the blocks here and sends them
+                            all as Unclear day totals
   start <TICKET> [--agent <name>]
                             open a work session on a ticket and take a screenshot every
                             5 minutes, in the foreground
@@ -78,7 +81,7 @@ function log(message: string): void {
 
 async function requireApiKey(): Promise<string> {
   const key = await loadApiKey();
-  if (!key) throw new Error(`no API key found in ${keyLocation()} — run: plan-time setup`);
+  if (!key) throw new Error(`no API key found in ${keyLocation()}. Run: plan-time setup`);
   return key;
 }
 
@@ -117,7 +120,7 @@ async function setup(urlArg: string | undefined): Promise<void> {
   log(
     awOk
       ? 'ActivityWatch is running'
-      : 'ActivityWatch is not running — start it, then: plan-time sync',
+      : 'ActivityWatch is not running. Start it, then: plan-time sync',
   );
 }
 
@@ -273,7 +276,7 @@ async function sent(): Promise<void> {
 async function status(): Promise<void> {
   const config = await loadConfig();
   if (!config) {
-    log(`not set up (${configPath()} missing) — run: plan-time setup`);
+    log(`not set up (${configPath()} missing). Run: plan-time setup`);
     return;
   }
   const key = await loadApiKey();

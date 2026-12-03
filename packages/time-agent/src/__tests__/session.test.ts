@@ -22,7 +22,7 @@ import {
   sessionDir,
   type Session,
 } from '../store';
-import { reviewOutbox, sync, type AwReader } from '../sync';
+import { sync, type AwReader } from '../sync';
 import { sourceKeyOf, type AwEvent, type Block } from '../transform';
 
 const saved = process.env.PLAN_TIME_HOME;
@@ -280,7 +280,7 @@ describe('work session', () => {
     expect(comment).not.toContain(shots[1]);
     const sent = (after[4].json as { blocks: Array<Block & { issueId: number }> }).blocks;
     expect(sent.map((b) => b.sourceKey)).toEqual([keys[0], keys[2]]);
-    expect(sent.every((b) => b.issueId === 42)).toBe(true);
+    expect(sent.every((b) => b.issueId === 42 && b.detail?.via === 'session')).toBe(true);
     expect(questions).toHaveLength(1);
     expect(logs).toContain('sent for review: D-CON-158-001');
 
@@ -532,64 +532,6 @@ describe('outbox', () => {
   });
 });
 
-describe('review of the outbox', () => {
-  function blocks(): Block[] {
-    return ['k1k1k1k1', 'k2k2k2k2', 'k3k3k3k3'].map((sourceKey, i) => ({
-      sourceKey,
-      source: 'activity',
-      startedAt: `2026-11-02T1${i}:00:00.000Z`,
-      endedAt: `2026-11-02T1${i}:30:00.000Z`,
-      app: 'Code',
-      title: String(i),
-      domain: null,
-    }));
-  }
-
-  it('sends the ticked blocks and deletes the rest', async () => {
-    await addToOutbox(blocks());
-    const plan = fakePlan();
-    const client = new PlanClient('https://plan.test', 'key', { fetch: plan.fetch });
-    let opened: (url: string) => void = () => {};
-    const reviewUrl = new Promise<string>((resolve) => {
-      opened = resolve;
-    });
-    const reviewing = reviewOutbox(config(), client, {
-      yes: false,
-      log: () => {},
-      openUrl: (url) => opened(url),
-    });
-    const url = await reviewUrl;
-    expect(plan.requests).toEqual([]);
-    const token = new URL(url).searchParams.get('token')!;
-    await fetch(new URL(`approve?token=${token}`, url), {
-      method: 'POST',
-      body: JSON.stringify({ blocks: ['k2k2k2k2'] }),
-    });
-    expect(await reviewing).toBe(1);
-    expect(plan.requests).toHaveLength(1);
-    const sent = (plan.requests[0].json as { blocks: Block[] }).blocks;
-    expect(sent.map((b) => b.sourceKey)).toEqual(['k2k2k2k2']);
-    expect(await readOutbox()).toEqual([]);
-  });
-
-  it('with --yes lists the blocks and sends them all', async () => {
-    await addToOutbox(blocks());
-    const plan = fakePlan();
-    const client = new PlanClient('https://plan.test', 'key', { fetch: plan.fetch });
-    const printed: string[] = [];
-    const sent = await reviewOutbox(config(), client, {
-      yes: true,
-      log: (m) => printed.push(m),
-      openUrl: () => {
-        throw new Error('no page with --yes');
-      },
-    });
-    expect(sent).toBe(3);
-    expect(printed.slice(0, 3).every((line) => line.includes('Code'))).toBe(true);
-    expect(await readOutbox()).toEqual([]);
-  });
-});
-
 describe('outbox after attach', () => {
   // Opens a session at 10:00, optionally pauses it, finishes at 11:00 and approves all.
   async function attachAll(
@@ -823,77 +765,4 @@ describe('review fixes', () => {
     expect(posts.filter((r) => r.path === '/time/agent/blocks')).toHaveLength(1);
     expect(await openSession()).toBeNull();
   });
-
-  it('keeps an outbox block that grew while the review page was open', async () => {
-    const block: Block = {
-      sourceKey: 'k1k1k1k1',
-      source: 'activity',
-      startedAt: t('10:00').toISOString(),
-      endedAt: t('10:10').toISOString(),
-      app: 'Code',
-      title: 'a',
-      domain: null,
-    };
-    await addToOutbox([block]);
-    const plan = fakePlan();
-    let opened: (url: string) => void = () => {};
-    const reviewUrl = new Promise<string>((resolve) => {
-      opened = resolve;
-    });
-    const reviewing = reviewOutbox(
-      config(),
-      new PlanClient('https://plan.test', 'key', { fetch: plan.fetch }),
-      {
-        yes: false,
-        log: () => {},
-        openUrl: (url) => opened(url),
-      },
-    );
-    const url = await reviewUrl;
-    await addToOutbox([{ ...block, endedAt: t('10:25').toISOString() }]);
-    const token = new URL(url).searchParams.get('token')!;
-    await fetch(new URL(`approve?token=${token}`, url), {
-      method: 'POST',
-      body: JSON.stringify({ blocks: ['k1k1k1k1'] }),
-    });
-    expect(await reviewing).toBe(1);
-    expect(times(await readOutbox())).toEqual([['10:00', '10:25']]);
-  });
-
-  it('review --yes at a terminal sends nothing unless the answer is yes', async () => {
-    await addToOutbox([
-      {
-        sourceKey: 'k1k1k1k1',
-        source: 'activity',
-        startedAt: t('10:00').toISOString(),
-        endedAt: t('10:10').toISOString(),
-        app: 'Code',
-        title: 'a',
-        domain: null,
-      },
-    ]);
-    const plan = fakePlan();
-    const questions: string[] = [];
-    const sent = await reviewOutbox(
-      config(),
-      new PlanClient('https://plan.test', 'key', { fetch: plan.fetch }),
-      {
-        yes: true,
-        log: () => {},
-        openUrl: () => {},
-        confirm: async (q) => {
-          questions.push(q);
-          return false;
-        },
-      },
-    );
-    expect(sent).toBe(0);
-    expect(questions).toEqual(['Send these 1 blocks? (y/N)']);
-    expect(plan.requests).toEqual([]);
-    expect(await readOutbox()).toHaveLength(1);
-  });
 });
-
-function times(blocks: Block[]): string[][] {
-  return blocks.map((b) => [b.startedAt.slice(11, 16), b.endedAt.slice(11, 16)]);
-}

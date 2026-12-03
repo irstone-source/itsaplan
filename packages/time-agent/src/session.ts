@@ -165,9 +165,7 @@ export async function startSession(
 ): Promise<Session> {
   const open = await openSession();
   if (open) {
-    throw new Error(
-      `a session for ${open.identifier} is already open — finish or discard it first`,
-    );
+    throw new Error(`a session for ${open.identifier} is already open; finish or discard it first`);
   }
   const issue = await deps.client.issue(identifier);
   // The identifier names the session folder, so only the strict KEY-number form is used.
@@ -471,7 +469,7 @@ export async function finishSession(
 ): Promise<FinishResult> {
   const session = await openSession();
   if (!session || session.identifier.toUpperCase() !== identifier.trim().toUpperCase()) {
-    throw new Error(`no open session for ${identifier} — run: plan-time status`);
+    throw new Error(`no open session for ${identifier}. Run: plan-time status`);
   }
   let decision: Decision | null = null;
   let attach = session.attach ?? null;
@@ -548,7 +546,11 @@ export async function finishSession(
     if (attach.blocks.length) {
       await deps.client.uploadBlocks(
         config.device,
-        attach.blocks.map((b) => ({ ...b, issueId: session.issueId })),
+        attach.blocks.map((b) => ({
+          ...b,
+          detail: { ...b.detail, via: 'session' },
+          issueId: session.issueId,
+        })),
       );
       deps.log(`sent ${attach.blocks.length} time blocks against ${session.identifier}`);
     }

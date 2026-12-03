@@ -2,8 +2,7 @@ import { ActivityWatch, afkBucketFor, isWebBucket, isWindowBucket, type AwBucket
 import { callBlocks, readCalls, readContacts } from './calls';
 import { PlanClient, platformOf, type Fetch } from './client';
 import { saveConfig, type Config } from './config';
-import { startReview } from './review';
-import { addToOutbox, readOutbox, removeFromOutbox } from './store';
+import { addToOutbox, readOutbox } from './store';
 import {
   applyPrivate,
   buildBlocks,
@@ -132,11 +131,11 @@ async function phoneBlocks(config: Config, now: Date): Promise<Block[]> {
   return applyPrivate(callBlocks(config.device, rows, contacts), config.private);
 }
 
-function describe(block: Block): string {
+export function describe(block: Block): string {
   const minutes = Math.round((Date.parse(block.endedAt) - Date.parse(block.startedAt)) / 60_000);
   return (
     `${block.startedAt.slice(0, 16)} ${String(minutes).padStart(4)}m ${block.app}` +
-    `${block.domain ? ` (${block.domain})` : ''} — ${block.title}`
+    `${block.domain ? ` (${block.domain})` : ''}: ${block.title}`
   );
 }
 
@@ -167,7 +166,7 @@ export async function sync(
       perSource.set(id, blocks);
     }
   } else {
-    log('ActivityWatch is not running at http://localhost:5600 — no activity read');
+    log('ActivityWatch is not running at http://localhost:5600, so no activity was read');
   }
   if (options.calls) {
     if (process.platform !== 'darwin') log('--calls works on macOS only');
@@ -185,69 +184,10 @@ export async function sync(
   const waiting = (await readOutbox()).length;
   log(
     all.length
-      ? `${all.length} blocks held on this computer, ${waiting} waiting — run: plan-time review`
+      ? `${all.length} blocks held on this computer, ${waiting} waiting. Run: plan-time review`
       : 'nothing new',
   );
   for (const id of perSource.keys()) config.cursor[id] = now.toISOString();
   await saveConfig(config);
   return { awOk, blocks: all.length, queued: all.length };
-}
-
-export interface ReviewOptions {
-  yes: boolean;
-  log: (message: string) => void;
-  openUrl: (url: string) => void;
-  // With --yes at a terminal, asked after the list is printed.
-  confirm?: (question: string) => Promise<boolean>;
-  reviewTimeoutMs?: number;
-}
-
-// Sends the outbox blocks the person approves; the rest are deleted. Blocks added or
-// extended while the page is open are left for the next review.
-export async function reviewOutbox(
-  config: Config,
-  client: PlanClient,
-  options: ReviewOptions,
-): Promise<number> {
-  const { log } = options;
-  const blocks = await readOutbox();
-  if (blocks.length === 0) {
-    log('nothing waiting for review');
-    return 0;
-  }
-  let approved = blocks;
-  if (options.yes) {
-    for (const block of blocks) log(describe(block));
-    if (options.confirm && !(await options.confirm(`Send these ${blocks.length} blocks? (y/N)`))) {
-      log('nothing sent; the blocks are still waiting');
-      return 0;
-    }
-  } else {
-    const review = await startReview({
-      heading: `Time blocks waiting on ${config.device}`,
-      blocks,
-      shots: [],
-      timeoutMs: options.reviewTimeoutMs,
-    });
-    log(`review your time in your browser: ${review.url}`);
-    options.openUrl(review.url);
-    const decision = await review.decision;
-    if (!decision.approved) {
-      log(`nothing sent (${decision.reason}); the blocks are still waiting`);
-      return 0;
-    }
-    const keys = new Set(decision.blocks);
-    approved = blocks.filter((b) => keys.has(b.sourceKey));
-  }
-  if (approved.length) {
-    const result = await client.uploadBlocks(config.device, approved);
-    log(
-      `sent ${approved.length} blocks: ${result.inserted} new, ${result.updated} updated, ` +
-        `${result.skipped} skipped`,
-    );
-  }
-  const deleted = blocks.length - approved.length;
-  if (deleted) log(`deleted ${deleted} blocks from this computer`);
-  await removeFromOutbox(blocks);
-  return approved.length;
 }

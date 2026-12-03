@@ -87,6 +87,48 @@ export async function removeFromOutbox(blocks: Block[]): Promise<void> {
   }
 }
 
+export type Pile = 'ticket' | 'new' | 'internal' | 'personal' | 'unclear';
+
+export interface SweepRow {
+  pile: Pile;
+  blocks: Block[];
+  // 'ticket': the chosen ticket. 'new': set once its ticket is created.
+  issueId: number | null;
+  // 'new': index into SweepRecord.tickets.
+  ticket: number | null;
+}
+
+// An approved sweep. Each step is recorded as it completes, so a `review` run again after a
+// failure resumes instead of creating a ticket or sending a block twice.
+export interface SweepRecord {
+  id: string;
+  rows: SweepRow[];
+  tickets: Array<{
+    projectKey: string;
+    title: string;
+    created: { id: number; identifier: string } | null;
+  }>;
+  blocksSent: boolean;
+  totalsSent: boolean;
+}
+
+function sweepPath(): string {
+  return join(dataDir(), 'sweep.json');
+}
+
+export function readSweep(): Promise<SweepRecord | null> {
+  return readJson<SweepRecord>(sweepPath());
+}
+
+export async function saveSweep(sweep: SweepRecord): Promise<void> {
+  await ensureDir(dataDir());
+  await writeJson(sweepPath(), sweep);
+}
+
+export async function deleteSweep(): Promise<void> {
+  await rm(sweepPath(), { force: true });
+}
+
 export interface Session {
   id: string;
   identifier: string;

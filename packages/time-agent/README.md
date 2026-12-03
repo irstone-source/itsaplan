@@ -11,8 +11,9 @@ the ticket. Raw data, full URLs and keystrokes never leave the machine. The desi
 
 Nothing about your activity is sent without your approval:
 
-- `sync` and `watch` keep blocks in an outbox on this computer. `review` opens a page
-  where you tick what to send; unticked blocks are deleted locally.
+- `sync` and `watch` keep blocks in an outbox on this computer. `review` opens the
+  end-of-day sweep page, where you put each row in a pile. A sweep sends no window title,
+  and personal time is deleted locally without being sent.
 - Screenshots stay in the session folder until `finish`, where the same page shows each
   one with a tick box and the exact list of files and bytes **Attach** will upload.
 - The only automatic request is the heartbeat: device name, platform, version and whether
@@ -42,30 +43,30 @@ Keychain (`itsaplan_time_key`), or `~/.config/plan-time/credentials` (mode 0600)
 Everything else is in `~/.config/plan-time/config.json`.
 
 Local data is in `~/.local/share/plan-time/` (mode 0700): `outbox/<date>.json` holds the
-blocks waiting for review, `sessions/<id>/session.json` and `sessions/<id>/shots/*.png` the
-open work session. With `PLAN_TIME_HOME` set, config and `sent.log` are in that directory
+blocks waiting for review, `sweep.json` an approved sweep that is still being sent, and
+`sessions/<id>/session.json` and `sessions/<id>/shots/*.png` the open work session. With `PLAN_TIME_HOME` set, config and `sent.log` are in that directory
 and local data in `$PLAN_TIME_HOME/data`.
 
 ## Commands
 
-| Command                                          | What it does                                                         |
-| ------------------------------------------------ | -------------------------------------------------------------------- |
-| `sync [--calls] [--dry-run]`                     | read activity since the last sync, at most 7 days, into the outbox   |
-| `watch [--calls]`                                | sync every 15 minutes in the foreground; screenshots for an open session |
-| `review [--yes]`                                 | open the review page for the outbox; send what you tick              |
+| Command                                          | What it does                                                                                                            |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `sync [--calls] [--dry-run]`                     | read activity since the last sync, at most 7 days, into the outbox                                                      |
+| `watch [--calls]`                                | sync every 15 minutes in the foreground; screenshots for an open session                                                |
+| `review [--yes]`                                 | the end-of-day sweep: sort the outbox into piles, then send them                                                        |
 | `start <TICKET> [--agent <name>]`                | open a work session, offer to move the ticket to its first started column, screenshot every 5 minutes in the foreground |
-| `pause` / `resume`                               | stop and restart screenshots; paused time is left out of the docket  |
-| `finish <TICKET> [--keep]`                       | build the evidence docket and open the review page                   |
-| `discard`                                        | delete the open session and its screenshots                          |
-| `sent`                                           | print every request made to Plan                                     |
-| `install-autostart [--calls]`                    | opt-in: launchd agent, Startup folder entry or systemd user unit for `watch` |
-| `status`                                         | configuration, tracker, outbox, open session, last sync per source   |
-| `private list`                                   | the apps, domains and title words that are never recorded            |
-| `private add <apps\|domains\|titles> <value>`    | extend the private list                                              |
-| `private remove <apps\|domains\|titles> <value>` | shrink it                                                            |
+| `pause` / `resume`                               | stop and restart screenshots; paused time is left out of the docket                                                     |
+| `finish <TICKET> [--keep]`                       | build the evidence docket and open the review page                                                                      |
+| `discard`                                        | delete the open session and its screenshots                                                                             |
+| `sent`                                           | print every request made to Plan                                                                                        |
+| `install-autostart [--calls]`                    | opt-in: launchd agent, Startup folder entry or systemd user unit for `watch`                                            |
+| `status`                                         | configuration, tracker, outbox, open session, last sync per source                                                      |
+| `private list`                                   | the apps, domains and title words that are never recorded                                                               |
+| `private add <apps\|domains\|titles> <value>`    | extend the private list                                                                                                 |
+| `private remove <apps\|domains\|titles> <value>` | shrink it                                                                                                               |
 
 `review --yes` prints every block in the terminal and, at a terminal, asks before sending
-all of them. Without a terminal it sends them after printing the list.
+all of them as Unclear day totals. Without a terminal it sends them after printing the list.
 
 `--calls` reads `~/Library/Application Support/CallHistoryDB/CallHistory.storedata` and the
 AddressBook databases; the terminal (or `node`) needs Full Disk Access.
@@ -106,8 +107,8 @@ docket under "Evidence this is complete" or "Blocker". **Attach** then:
    the way the web editor embeds an uploaded image (`/media/attachments/<id>/raw`). Window
    titles, app and site names, the ticket title and the agent name are escaped so they
    cannot mention anyone or render as markdown or HTML;
-4. sends the ticked blocks to `POST /time/agent/blocks` with `issueId`, so they are stored
-   confirmed against the ticket.
+4. sends the ticked blocks to `POST /time/agent/blocks` with `issueId` and
+   `detail.via = 'session'`, so they are stored confirmed against the ticket.
 
 A complete docket waits for a lead to review it: approval moves the ticket to the first
 `completed` column, a return moves it back to the first `started` column with a note. The
@@ -119,6 +120,33 @@ inside the session are removed, because the docket covers them. The session fold
 deleted after a successful attach unless `--keep` is given; Cancel keeps it open. Each
 step of an approved attach is recorded in `session.json` as it completes, so if one fails,
 running `finish` again resumes from that step without asking again or uploading twice.
+
+## End-of-day sweep
+
+`review` sorts what is left in the outbox, which is the time outside ticket sessions. The
+page groups the blocks by day (Europe/London), then by app and site; each row expands to
+its blocks. Each row goes in one pile:
+
+| Pile                         | What Send does                                                                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Client work, existing ticket | sends its blocks to `POST /time/agent/blocks` with `issueId`, an empty title and `detail.via = 'sweep'`                                   |
+| Client work, new ticket      | creates the ticket (`POST /time/agent/tickets`, label "Scope change"), then sends its blocks the same way with `detail.via = 'sweep-new'` |
+| Internal / admin             | adds the row's time to that day's internal total                                                                                          |
+| Unclear                      | adds the row's time to that day's unclear total                                                                                           |
+| Personal / break             | nothing; the blocks are deleted from this computer                                                                                        |
+
+The ticket picker lists your open tickets (`GET /me/time/open-tickets`) and takes a typed
+identifier such as `CON-12`; a row with a ticket identifier in a window title starts with
+that ticket chosen. A new ticket needs a project and a title. Send stays disabled until every
+row has a pile; "Set the rest to Internal" fills the rest. The page lists exactly what Send
+will upload.
+
+Send runs in this order: new tickets, ticket blocks, then the day totals in one
+`POST /time/agent/day-totals` keyed by a random sweep id (days more than 7 days back are
+dropped, each total is capped at 24 hours), then the swept blocks leave the outbox. Each step
+is recorded in `sweep.json` as it completes; if one fails, running `review` again finishes
+that sweep first, without creating a ticket twice. Blocks that grew while the page was open
+stay for the next sweep.
 
 ## How blocks are made
 
