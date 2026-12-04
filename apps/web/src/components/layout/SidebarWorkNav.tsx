@@ -15,6 +15,7 @@ import {
   Activity,
   Tag,
   Repeat,
+  ShoppingBag,
   Timer,
   Hourglass,
   Stamp,
@@ -36,6 +37,7 @@ import {
   projectPath,
   releasesPath,
   playbookPath,
+  ordersPath,
   timePath,
   viewPath,
 } from '@/utils/paths';
@@ -226,6 +228,15 @@ export default function SidebarWorkNav({
               icon={Repeat}
               label={t('playbook')}
               active={pathname.endsWith('/playbook')}
+              disabled={disabled}
+            />
+          )}
+          {canReadInitiatives && (
+            <SidebarNavItem
+              href={projectKey ? ordersPath(projectKey) : '#'}
+              icon={ShoppingBag}
+              label={t('orders')}
+              active={pathname.endsWith('/orders')}
               disabled={disabled}
             />
           )}

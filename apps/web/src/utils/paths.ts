@@ -70,6 +70,7 @@ export const membersPath = (ref: string) => `${projectPath(ref)}/members`;
 export const releasesPath = (ref: string) => `${projectPath(ref)}/releases`;
 
 export const playbookPath = (ref: string) => `${projectPath(ref)}/playbook`;
+export const ordersPath = (ref: string) => `${projectPath(ref)}/orders`;
 
 export const timePath = (ref: string) => `${projectPath(ref)}/time`;
 

@@ -1,0 +1,123 @@
+{
+  "state": {
+    "waiting": "Waiting for your answers",
+    "ready": "Ready",
+    "in_progress": "In progress",
+    "done": "Done"
+  },
+  "packet": {
+    "title": "Work packet",
+    "titleFor": "Work packet: {title}",
+    "owner": "Owner",
+    "clientOwner": "The client's owner",
+    "stripePriceId": "Stripe price id",
+    "stripePriceHint": "With a Stripe price id the item is on sale in the shop. Each checkout of that price creates an order and a ticket for this item.",
+    "checklist": "Checklist",
+    "checklistHint": "One step per line. The ticket gets these as its \"Packet\" checklist.",
+    "questions": "Onboarding questions",
+    "questionsHint": "The client answers these after buying. The ticket waits in the backlog until they do.",
+    "questionLabel": "Question",
+    "kind": "Answer type",
+    "kinds": {
+      "text": "Short text",
+      "long_text": "Long text",
+      "url": "Web address",
+      "email": "Email",
+      "choice": "Choice"
+    },
+    "required": "Required",
+    "options": "Options",
+    "optionsHint": "One option per line",
+    "addQuestion": "Add question",
+    "removeQuestion": "Remove question",
+    "save": "Save",
+    "saved": "Work packet saved",
+    "problems": {
+      "priceId": "A Stripe price id starts with price_ followed by letters and numbers.",
+      "question": "Every question needs a label.",
+      "options": "A choice question needs at least one option."
+    }
+  },
+  "orders": {
+    "title": "Orders",
+    "description": "Orders from the shop and orders entered by hand, with their work packets.",
+    "empty": "No orders yet",
+    "emptyDescription": "An order appears here when a client pays in the shop, or when you add one with New order.",
+    "number": "Order",
+    "company": "Company",
+    "sourceHeading": "Source",
+    "source": {
+      "stripe": "Shop",
+      "manual": "Entered by hand"
+    },
+    "created": "Created",
+    "onboarding": "Onboarding",
+    "onboarded": "Answered",
+    "waitingForAnswers": "Waiting for answers",
+    "onboardedOn": "Answered on {date}",
+    "waitingUntil": "Waiting for answers. The link works until {date}.",
+    "done": "Packets done",
+    "doneOf": "{done} of {total}",
+    "customer": "Customer",
+    "email": "Email",
+    "client": "Client",
+    "amount": "Amount",
+    "answers": "Answers",
+    "packets": "Work packets",
+    "unassigned": "Not assigned",
+    "draftDocket": "Draft docket",
+    "review": {
+      "pending": "Waiting for review",
+      "approved": "Approved",
+      "returned": "Returned",
+      "none": "Not reviewed"
+    },
+    "proofSent": "Proof sent on {date}",
+    "proofNotSent": "Proof not sent",
+    "copyOnboarding": "Copy onboarding link",
+    "sendOnboarding": "Send onboarding link to {email}",
+    "onboardingSent": "Onboarding link sent to {email}",
+    "copyOrderPage": "Copy order page link",
+    "copied": "Link copied",
+    "copyFailed": "Could not copy the link"
+  },
+  "newOrder": {
+    "title": "New order",
+    "items": "What was ordered",
+    "noItems": "The playbook has no active items yet.",
+    "email": "Customer email",
+    "name": "Customer name",
+    "company": "Company",
+    "amount": "Amount paid (£)",
+    "reference": "Reference, such as the invoice number",
+    "client": "Client",
+    "clientByEmail": "Find or create by email",
+    "hint": "Each item becomes a ticket. Nothing is emailed to the customer until you click Send onboarding link.",
+    "create": "Create order",
+    "created": "{number} created"
+  },
+  "proof": {
+    "button": "Send proof to client",
+    "title": "Send proof to client",
+    "description": "Check the email before it goes. Nothing is sent until you click the send button.",
+    "subject": "Subject",
+    "text": "Email",
+    "summary": "What the order page shows",
+    "summaryHint": "The client sees this under the packet on their order page.",
+    "includeHours": "Include hours ({hours})",
+    "includeScreenshots": "Include screenshots ({count})",
+    "send": "Send to {email}",
+    "sent": "Proof sent to {email} on {date}",
+    "sentEarlier": "Proof already sent to {email}",
+    "noEmail": "No email provider is set up on this instance. Ask the owner to set one up in god mode."
+  },
+  "public": {
+    "pageTitle": "Your order",
+    "notFound": "This link is not valid.",
+    "heading": "Order {number} for {company}",
+    "placed": "Placed on {date}",
+    "proofLine": "Completed {date}, proof reference {number}",
+    "hours": "Time spent: {hours} hours",
+    "footer": "Proof references can be checked with Cambray Design."
+  }
+}
