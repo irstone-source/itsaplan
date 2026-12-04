@@ -9,6 +9,7 @@ import { createAgent } from '#tests/helpers/agents';
 import { createRole } from '#tests/helpers/roles';
 import { addProjectMember } from '#tests/helpers/members';
 import { londonDate } from '#modules/timecap/london';
+import { fingerprintOf } from '../../stamp';
 
 // The configured object store when it answers; otherwise an in-memory one, so the
 // attachment hashing runs on a machine without S3.
@@ -624,5 +625,72 @@ describe('hardening', () => {
     expect(docket.body).toContain('@\u200bzak');
     const [comment] = await comments(owner, issue.id);
     expect(comment!.body).toContain(docket.body);
+  });
+});
+
+describe('summary', () => {
+  beforeEach(resetDb);
+
+  const SUMMARY =
+    'Worked on CON-1 Build it for 50m on 4 December 2026, between 09:05 and 09:55. ' +
+    'Outcome: complete. Evidence: Shipped it.';
+
+  it('stores the summary, returns it and covers it by the fingerprint', async () => {
+    const { member, issue } = await setup();
+    const res = await member
+      .issues({ issueId: issue.id })
+      .dockets.post(sessionBody({ summary: SUMMARY }));
+    expect(res.status).toBe(201);
+    expect(res.data!.summary).toBe(SUMMARY);
+    const read = (await member.dockets({ docketId: res.data!.id }).get()).data!;
+    expect(read.summary).toBe(SUMMARY);
+    const [row] = await db.select().from(issueDocket).where(eq(issueDocket.id, res.data!.id));
+    expect(row!.fingerprintVersion).toBe(2);
+    const ok = (await member.dockets({ docketId: res.data!.id }).verify.get()).data!;
+    expect(ok).toMatchObject({ status: 'verified', problems: [] });
+
+    await db
+      .update(issueDocket)
+      .set({ summary: `${SUMMARY} And more.` })
+      .where(eq(issueDocket.id, res.data!.id));
+    const changed = (await member.dockets({ docketId: res.data!.id }).verify.get()).data!;
+    expect(changed.status).toBe('changed');
+    expect(changed.problems).toEqual(['The docket body or details changed since stamping']);
+  });
+
+  it('verifies a docket stamped with version 1 by the version 1 form', async () => {
+    const { member, issue } = await setup();
+    const docket = (await member.issues({ issueId: issue.id }).dockets.post(sessionBody())).data!;
+    expect(docket.summary).toBeNull();
+    const [row] = await db.select().from(issueDocket).where(eq(issueDocket.id, docket.id));
+    const verify = async () =>
+      (await member.dockets({ docketId: docket.id }).verify.get()).data!.status;
+
+    // The version 2 fingerprint does not pass as version 1: the row's version is read.
+    await db
+      .update(issueDocket)
+      .set({ fingerprintVersion: 1 })
+      .where(eq(issueDocket.id, docket.id));
+    expect(await verify()).toBe('changed');
+
+    await db
+      .update(issueDocket)
+      .set({ fingerprint: fingerprintOf(row!, 1) })
+      .where(eq(issueDocket.id, docket.id));
+    expect(await verify()).toBe('verified');
+  });
+
+  it('refuses a summary over 2000 characters or empty, and stores none when absent', async () => {
+    const { member, issue } = await setup();
+    const dockets = member.issues({ issueId: issue.id }).dockets;
+    const long = await dockets.post(sessionBody({ summary: 'x'.repeat(2001) }));
+    expect(long.status).toBe(400);
+    const empty = await dockets.post(sessionBody({ summary: '' }));
+    expect(empty.status).toBe(400);
+    const max = await dockets.post(sessionBody({ clientKey: 'k-max', summary: 'x'.repeat(2000) }));
+    expect(max.status).toBe(201);
+    const none = await dockets.post(sessionBody({ clientKey: 'k-none' }));
+    expect(none.status).toBe(201);
+    expect(none.data!.summary).toBeNull();
   });
 });

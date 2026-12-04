@@ -5,7 +5,16 @@ import { afkBucketFor, isWebBucket, isWindowBucket } from './aw';
 import type { Capturer } from './capture';
 import { parseIdentifier, type IssueRef, type PlanClient } from './client';
 import type { Config } from './config';
-import { startReview, type Decision, type Outcome } from './review';
+import {
+  blockMs,
+  duration,
+  filesTouched,
+  sessionsOf,
+  summarise,
+  timeByAppOrSite,
+  type Interval,
+} from './report';
+import { startReview, type Choice, type Decision, type Outcome } from './review';
 import {
   deleteSession,
   isPaused,
@@ -45,10 +54,7 @@ const AFK_STALE_MS = 3 * 60_000;
 
 type Log = (message: string) => void;
 
-interface Interval {
-  start: number;
-  end: number;
-}
+const EDITOR_BUCKET = 'app.editor.activity';
 
 function latest(events: AwEvent[]): AwEvent | null {
   return events.reduce<AwEvent | null>(
@@ -197,19 +203,6 @@ export async function startSession(
   return session;
 }
 
-// The session's time with its pauses taken out.
-function activeWindow(session: Session, end: Date): Interval[] {
-  const out: Interval[] = [];
-  let from = Date.parse(session.startedAt);
-  for (const pause of session.pauses) {
-    const at = Date.parse(pause.from);
-    if (at > from) out.push({ start: from, end: Math.min(at, end.getTime()) });
-    from = pause.to ? Date.parse(pause.to) : Infinity;
-  }
-  if (from < end.getTime()) out.push({ start: from, end: end.getTime() });
-  return out;
-}
-
 function intersectLength(a: Interval[], b: Interval[]): number {
   let total = 0;
   for (const x of a) {
@@ -224,6 +217,14 @@ export interface Docket {
   blocks: Block[];
   activeMs: number;
   idleMs: number;
+  // Base names of the files an editor saw in the active time, private ones left out.
+  files: string[];
+}
+
+function overlaps(e: AwEvent, window: Interval[]): boolean {
+  const start = Date.parse(e.timestamp);
+  const end = start + e.duration * 1000;
+  return window.some((w) => start < w.end && end > w.start);
 }
 
 // The same steps as buildBlocks, with the events also cut to the session window.
@@ -233,10 +234,11 @@ export async function buildDocket(
   session: Session,
   end: Date,
 ): Promise<Docket> {
-  const window = activeWindow(session, end);
+  const window = sessionsOf(session, end);
   const total = window.reduce((sum, i) => sum + i.end - i.start, 0);
   const start = new Date(session.startedAt);
   const blocks: Block[] = [];
+  let files: string[] = [];
   let activeMs = total;
   if (await aw.ok()) {
     const buckets = await aw.buckets();
@@ -253,6 +255,13 @@ export async function buildDocket(
       pieces = dropShort(splitLong(mergePieces(attachDomains(pieces, web))));
       blocks.push(...applyPrivate(pieces, config.private).map((p) => blockOf(config.device, p)));
     }
+    const editors = buckets.filter((b) => b.type === EDITOR_BUCKET);
+    const edits = (await Promise.all(editors.map((b) => aw.events(b.id, start, end)))).flat();
+    files = filesTouched(
+      edits
+        .filter((e) => overlaps(e, window))
+        .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)),
+    ).filter((name) => !isPrivate({ app: '', title: name, domain: null }, config.private));
   }
   return {
     session,
@@ -260,16 +269,12 @@ export async function buildDocket(
     blocks,
     activeMs,
     idleMs: Math.max(0, total - activeMs),
+    files,
   };
 }
 
 function utc(iso: string): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
-}
-
-function duration(ms: number): string {
-  const m = Math.round(ms / 60_000);
-  return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
 }
 
 // Window titles, app and site names, the ticket title, the agent name and the user name
@@ -283,10 +288,6 @@ export function inert(value: string): string {
     .replace(/[\\`*_[\]()!<>|#~:]/g, '\\$&')
     .replace(/www\./gi, (m) => `${m.slice(0, 3)}\\.`)
     .replace(/@/g, '@\u200b');
-}
-
-function blockMs(b: Block): number {
-  return Date.parse(b.endedAt) - Date.parse(b.startedAt);
 }
 
 // The docket covers the session's active time, sent or rejected, so outbox blocks keep only
@@ -308,6 +309,9 @@ export interface DocketText {
   outcome: Outcome;
   evidence: string;
   shots: Array<{ name: string; url: string }>;
+  summary: string;
+  // The file names the person ticked.
+  files: string[];
 }
 
 export function docketMarkdown(docket: Docket, t: DocketText): string {
@@ -319,6 +323,10 @@ export function docketMarkdown(docket: Docket, t: DocketText): string {
     ...(s.agent ? [`- Agent: ${inert(s.agent)}`] : []),
     `- Session: ${utc(s.startedAt)} to ${utc(docket.endedAt)}`,
     `- Active: ${duration(docket.activeMs)} (idle ${duration(docket.idleMs)})`,
+    '',
+    '### Summary',
+    '',
+    inert(t.summary),
     '',
     '### Timeline',
     '',
@@ -334,18 +342,25 @@ export function docketMarkdown(docket: Docket, t: DocketText): string {
   } else {
     lines.push('No activity blocks.');
   }
-  const totals = new Map<string, number>();
-  for (const b of t.blocks)
-    totals.set(b.domain ?? b.app, (totals.get(b.domain ?? b.app) ?? 0) + blockMs(b));
+  lines.push('', '### Sessions', '', '| Start | End | Length |', '| --- | --- | --- |');
+  for (const w of sessionsOf(s, new Date(docket.endedAt))) {
+    const from = new Date(w.start).toISOString();
+    lines.push(
+      `| ${utc(from)} | ${utc(new Date(w.end).toISOString())} | ${duration(w.end - w.start)} |`,
+    );
+  }
+  const totals = timeByAppOrSite(t.blocks);
   lines.push('', '### Apps and sites', '');
-  if (totals.size) {
+  if (totals.length) {
     lines.push('| App or site | Time |', '| --- | --- |');
-    for (const [name, ms] of [...totals].sort((a, b) => b[1] - a[1])) {
-      lines.push(`| ${inert(name)} | ${duration(ms)} |`);
-    }
+    for (const { name, ms } of totals) lines.push(`| ${inert(name)} | ${duration(ms)} |`);
   } else {
     lines.push('None.');
   }
+  if (t.files.length) {
+    lines.push('', '### Files', '', ...t.files.map((f) => `- ${inert(f)}`));
+  }
+  lines.push('', `Screenshots: ${t.shots.length}`);
   if (t.evidence.trim()) {
     const heading = t.outcome === 'blocked' ? 'Blocker' : 'Evidence this is complete';
     // Shown as the person typed it: escaped line by line, so it renders no markup.
@@ -386,6 +401,21 @@ async function approve(
   const docket = await buildDocket(deps.aw, config, session, end);
   const shots = await listShots(session.id);
   const who = (await deps.client.me())?.name ?? config.device;
+  const summaryOf = (
+    choice: Pick<Choice, 'outcome' | 'evidence'>,
+    blocks: Block[],
+    shots: number,
+  ) =>
+    summarise({
+      identifier: session.identifier,
+      title: session.title,
+      sessions: sessionsOf(session, end),
+      activeMs: docket.activeMs,
+      blocks,
+      shots,
+      outcome: choice.outcome,
+      evidence: choice.evidence,
+    });
   const sample = embedUrl('/attachments/00000000-0000-0000-0000-000000000000/raw');
   const baseBytes = Buffer.byteLength(
     docketMarkdown(docket, {
@@ -395,6 +425,8 @@ async function approve(
       outcome: 'complete',
       evidence: '',
       shots: shots.map((s) => ({ name: s.name, url: sample })),
+      summary: summaryOf({ outcome: 'complete', evidence: '' }, docket.blocks, shots.length),
+      files: docket.files,
     }),
   );
   const review = await startReview({
@@ -405,6 +437,15 @@ async function approve(
       identifier: session.identifier,
       filename: docketFilename(session, end.toISOString()),
       baseBytes,
+      files: docket.files,
+    },
+    summarise: (choice) => {
+      const keys = new Set(choice.blocks);
+      return summaryOf(
+        choice,
+        docket.blocks.filter((b) => keys.has(b.sourceKey)),
+        choice.shots.length,
+      );
     },
     timeoutMs: deps.reviewTimeoutMs,
   });
@@ -414,6 +455,7 @@ async function approve(
   if (!decision.approved) return { decision, attach: null };
   const keys = new Set(decision.blocks);
   const ticked = new Set(decision.shots);
+  const blocks = docket.blocks.filter((b) => keys.has(b.sourceKey));
   const attach: Attach = {
     endedAt: docket.endedAt,
     who,
@@ -421,8 +463,10 @@ async function approve(
     evidence: decision.evidence,
     activeMs: docket.activeMs,
     idleMs: docket.idleMs,
-    blocks: docket.blocks.filter((b) => keys.has(b.sourceKey)),
+    blocks,
     shots: shots.filter((s) => ticked.has(s.name)).map((s) => s.name),
+    summary: summaryOf(decision, blocks, ticked.size),
+    files: decision.files,
     uploaded: {},
     docketFile: null,
     docket: null,
@@ -483,6 +527,7 @@ export async function finishSession(
     blocks: attach.blocks,
     activeMs: attach.activeMs,
     idleMs: attach.idleMs,
+    files: attach.files ?? [],
   };
   const markdown = docketMarkdown(docket, {
     who: attach.who,
@@ -491,6 +536,8 @@ export async function finishSession(
     outcome: attach.outcome,
     evidence: attach.evidence,
     shots: attach.shots.map((name) => ({ name, url: attach.uploaded[name].url })),
+    summary: attach.summary ?? '',
+    files: attach.files ?? [],
   });
   const filename = docketFilename(session, attach.endedAt);
   if (typeof attach.docketFile !== 'string') {
@@ -508,6 +555,7 @@ export async function finishSession(
       clientKey: session.id,
       outcome: attach.outcome,
       evidence: attach.evidence,
+      ...(attach.summary ? { summary: attach.summary } : {}),
       body: markdown,
       device: config.device,
       sessionStartedAt: session.startedAt,
@@ -539,7 +587,7 @@ export async function finishSession(
     await step(() => (attach.blocksSent = true));
   }
   if (!attach.outboxTrimmed) {
-    await sweepWindow(activeWindow(session, new Date(attach.endedAt)), deps.now());
+    await sweepWindow(sessionsOf(session, new Date(attach.endedAt)), deps.now());
     await step(() => (attach.outboxTrimmed = true));
   }
 

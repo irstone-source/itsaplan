@@ -647,6 +647,107 @@ import { randomBytes as randomBytes3 } from 'node:crypto';
 import { readFile as readFile6, rm as rm2 } from 'node:fs/promises';
 import { join as join6 } from 'node:path';
 
+// src/report.ts
+var MAX_FILES = 50;
+var MAX_SUMMARY = 2000;
+var MAX_EVIDENCE = 200;
+function sessionsOf(session, end) {
+  const out = [];
+  let from = Date.parse(session.startedAt);
+  for (const pause of session.pauses) {
+    const at = Date.parse(pause.from);
+    if (at > from) out.push({ start: from, end: Math.min(at, end.getTime()) });
+    from = pause.to ? Date.parse(pause.to) : Infinity;
+  }
+  if (from < end.getTime()) out.push({ start: from, end: end.getTime() });
+  return out;
+}
+function duration(ms) {
+  const m = Math.round(ms / 60000);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
+}
+function blockMs(b) {
+  return Date.parse(b.endedAt) - Date.parse(b.startedAt);
+}
+function timeByAppOrSite(blocks) {
+  const totals = new Map();
+  for (const b of blocks) {
+    const name = b.domain ?? b.app;
+    totals.set(name, (totals.get(name) ?? 0) + blockMs(b));
+  }
+  return [...totals]
+    .map(([name, ms]) => ({ name, ms }))
+    .sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name));
+}
+function filesTouched(events) {
+  const names = new Set();
+  for (const e of events) {
+    const file = typeof e.data.file === 'string' ? e.data.file : '';
+    const name = file.split(/[\\/]/).pop()?.trim() ?? '';
+    if (name) names.add(name);
+    if (names.size >= MAX_FILES) break;
+  }
+  return [...names];
+}
+var londonDay = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+var londonClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+function list2(items) {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+function firstLine(text) {
+  const line = text
+    .trim()
+    .split(
+      `
+`,
+    )[0]
+    .replace(/\s+/g, ' ')
+    .trim();
+  return line.slice(0, MAX_EVIDENCE).replace(/[.!?\s]+$/, '');
+}
+function summarise(input) {
+  const first = input.sessions[0];
+  const last = input.sessions.at(-1);
+  let when = ` for ${duration(input.activeMs)}`;
+  if (input.sessions.length > 1) when += ` across ${input.sessions.length} sessions`;
+  if (first && last) {
+    const from = new Date(first.start);
+    const to = new Date(last.end);
+    const day = londonDay.format(from);
+    when +=
+      day === londonDay.format(to)
+        ? ` on ${day}, between ${londonClock.format(from)} and ${londonClock.format(to)}`
+        : `, from ${day} ${londonClock.format(from)} to ${londonDay.format(to)} ${londonClock.format(to)}`;
+  }
+  const sentences = [`Worked on ${`${input.identifier} ${input.title}`.trim()}${when}.`];
+  const top = timeByAppOrSite(input.blocks).slice(0, 3);
+  if (top.length) {
+    sentences.push(
+      `Most of the time was in ${list2(top.map((a) => `${a.name} (${duration(a.ms)})`))}.`,
+    );
+  }
+  if (input.shots > 0) {
+    sentences.push(`${input.shots} screenshot${input.shots === 1 ? '' : 's'} attached.`);
+  }
+  const evidence = firstLine(input.evidence);
+  if (input.outcome === 'blocked') {
+    sentences.push(`Outcome: blocked.${evidence ? ` Blocker: ${evidence}.` : ''}`);
+  } else {
+    sentences.push(`Outcome: complete.${evidence ? ` Evidence: ${evidence}.` : ''}`);
+  }
+  return sentences.join(' ').slice(0, MAX_SUMMARY);
+}
+
 // src/review.ts
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile as readFile4 } from 'node:fs/promises';
@@ -683,6 +784,12 @@ function page(input, token) {
         ` (${s.bytes.toLocaleString('en-GB')} bytes)</span></label>`,
     )
     .join('');
+  const files = (docket?.files ?? [])
+    .map(
+      (f) =>
+        `<li><label><input type="checkbox" class="file" value="${esc(f)}"> ${esc(f)}</label></li>`,
+    )
+    .join('');
   const data = JSON.stringify({
     docket: docket ?? null,
     shots: input.shots.map((s) => ({ name: s.name, bytes: s.bytes })),
@@ -708,7 +815,9 @@ button{font:inherit;padding:8px 18px;margin-right:8px;cursor:pointer}
 ${rows ? `<table><tr><th></th><th>When (UTC)</th><th>Length</th><th>App</th><th>Site</th><th>Window (stays on this computer)</th></tr>${rows}</table>` : '<p>No time blocks.</p>'}
 ${
   docket
-    ? `<h2>Screenshots</h2><p class="note">A screenshot shows everything on the screen at that moment, including windows that were not in front and notifications. Untick a screenshot to keep it off the ticket; it is then deleted from this computer.</p>${shots ? `<div class="shots">${shots}</div>` : '<p>No screenshots.</p>'}
+    ? `<h2>Summary</h2><p class="uploads" id="summary"></p><p class="note">Written from the blocks and screenshots you leave ticked. Window titles are not used.</p>
+<h2>Files</h2>${files ? `<p class="note">Tick a file name to include it in the docket.</p><ul>${files}</ul>` : '<p>No files.</p>'}
+<h2>Screenshots</h2><p class="note">A screenshot shows everything on the screen at that moment, including windows that were not in front and notifications. Untick a screenshot to keep it off the ticket; it is then deleted from this computer.</p>${shots ? `<div class="shots">${shots}</div>` : '<p>No screenshots.</p>'}
 <h2>Evidence this is complete, or the blocker</h2>
 <p><label><input type="radio" name="outcome" value="complete" checked> Complete</label> &nbsp; <label><input type="radio" name="outcome" value="blocked"> Blocked</label></p>
 <textarea id="evidence" placeholder="Complete: what shows the outcome is done (link, result, sign-off). Blocked: what is stopping it and who can unblock it."></textarea>
@@ -735,10 +844,20 @@ function update() {
     const id = DATA.docket.identifier;
     items.push('a stamped docket on ' + id + (outcome() === 'blocked' ? '; ' + id + ' stays open' : ' (sent to a lead for review)'));
   }
+  const files = ticked('file').length;
+  if (files) items.push(files + ' file name' + (files === 1 ? '' : 's') + ' in the docket, no folders');
   const blocks = ticked('block').length;
   items.push(blocks + ' time block' + (blocks === 1 ? '' : 's') + (DATA.docket ? ', logged against ' + DATA.docket.identifier : '') + ': start, end, app and site, no window title');
   document.getElementById('uploads').innerHTML = '';
   for (const text of items) { const li = document.createElement('li'); li.textContent = text; document.getElementById('uploads').append(li); }
+  if (DATA.docket) preview();
+}
+const choice = () => ({ blocks: ticked('block'), shots: ticked('shot-box'), files: ticked('file'), outcome: outcome(), evidence: evidence() });
+let asked = 0;
+async function preview() {
+  const n = ++asked;
+  const res = await fetch('preview?token=' + encodeURIComponent(TOKEN), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(choice()) });
+  if (res.ok && n === asked) document.getElementById('summary').textContent = (await res.json()).text;
 }
 document.addEventListener('change', update);
 document.addEventListener('input', update);
@@ -749,7 +868,7 @@ async function finish(path, body) {
 }
 document.getElementById('go').onclick = () => {
   if (DATA.docket && !evidence().trim()) { document.getElementById('need').hidden = false; return; }
-  finish('approve', { blocks: ticked('block'), shots: ticked('shot-box'), outcome: outcome(), evidence: evidence() });
+  finish('approve', choice());
 };
 document.getElementById('cancel').onclick = () => finish('cancel', {});
 </script></body></html>`;
@@ -823,6 +942,11 @@ async function serveReview(input) {
       decide(result);
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/preview' && input.preview) {
+      const text = input.preview(JSON.parse((await readBody(req)) || '{}'));
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ text }));
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/cancel') {
       res.writeHead(200, DONE_HEADERS).end('{"ok":true}');
       decide({ approved: false, reason: 'cancelled' });
@@ -856,21 +980,25 @@ async function serveReview(input) {
 function startReview(input) {
   const shots = new Set(input.shots.map((s) => s.name));
   const keys = new Set(input.blocks.map((b) => b.sourceKey));
+  const files = new Set(input.docket?.files ?? []);
+  const choiceOf = (body) => ({
+    blocks: strings(body.blocks).filter((k) => keys.has(k)),
+    shots: strings(body.shots).filter((n) => shots.has(n)),
+    files: strings(body.files).filter((f) => files.has(f)),
+    outcome: body.outcome === 'blocked' ? 'blocked' : 'complete',
+    evidence: typeof body.evidence === 'string' ? body.evidence.slice(0, 20000) : '',
+  });
+  const summarise2 = input.summarise;
   return serveReview({
     html: (token) => page(input, token),
     shots: input.shots,
     timeoutMs: input.timeoutMs,
     approve: async (body) => {
-      const evidence = typeof body.evidence === 'string' ? body.evidence.slice(0, 20000) : '';
-      if (input.docket && !evidence.trim()) return { error: 'evidence required' };
-      return {
-        approved: true,
-        blocks: strings(body.blocks).filter((k) => keys.has(k)),
-        shots: strings(body.shots).filter((n) => shots.has(n)),
-        outcome: body.outcome === 'blocked' ? 'blocked' : 'complete',
-        evidence,
-      };
+      const choice = choiceOf(body);
+      if (input.docket && !choice.evidence.trim()) return { error: 'evidence required' };
+      return { approved: true, ...choice };
     },
+    preview: summarise2 && ((body) => summarise2(choiceOf(body))),
   });
 }
 
@@ -1014,19 +1142,19 @@ function appName(app) {
     .toLowerCase()
     .replace(/\.exe$/, '');
 }
-function isPrivate(piece, list2) {
+function isPrivate(piece, list3) {
   const app = appName(piece.app);
   const title = piece.title.toLowerCase();
   const domain = piece.domain?.toLowerCase() ?? null;
-  if (list2.apps.some((a) => appName(a) === app)) return true;
-  if (lower(list2.titles).some((word) => title.includes(word))) return true;
-  if (domain && lower(list2.domains).some((d) => domain === d || domain.endsWith(`.${d}`))) {
+  if (list3.apps.some((a) => appName(a) === app)) return true;
+  if (lower(list3.titles).some((word) => title.includes(word))) return true;
+  if (domain && lower(list3.domains).some((d) => domain === d || domain.endsWith(`.${d}`))) {
     return true;
   }
   return false;
 }
-function applyPrivate(pieces, list2) {
-  return pieces.filter((piece) => !isPrivate(piece, list2));
+function applyPrivate(pieces, list3) {
+  return pieces.filter((piece) => !isPrivate(piece, list3));
 }
 function startMinuteIso(ms) {
   return new Date(Math.floor(ms / 60000) * 60000).toISOString();
@@ -1277,6 +1405,7 @@ var SHOT_INTERVAL_MS = 5 * 60000;
 var FRONT_LOOKBACK_MS = 2 * 60000;
 var AFK_LOOKBACK_MS = 10 * 60000;
 var AFK_STALE_MS = 3 * 60000;
+var EDITOR_BUCKET = 'app.editor.activity';
 function latest(events) {
   return events.reduce(
     (best, e) => (!best || Date.parse(e.timestamp) > Date.parse(best.timestamp) ? e : best),
@@ -1382,17 +1511,6 @@ async function startSession(deps, identifier, agent) {
   deps.log(`session started for ${issue.identifier} ${issue.title}`);
   return session;
 }
-function activeWindow(session, end) {
-  const out = [];
-  let from = Date.parse(session.startedAt);
-  for (const pause of session.pauses) {
-    const at = Date.parse(pause.from);
-    if (at > from) out.push({ start: from, end: Math.min(at, end.getTime()) });
-    from = pause.to ? Date.parse(pause.to) : Infinity;
-  }
-  if (from < end.getTime()) out.push({ start: from, end: end.getTime() });
-  return out;
-}
 function intersectLength(a, b) {
   let total = 0;
   for (const x of a) {
@@ -1400,11 +1518,17 @@ function intersectLength(a, b) {
   }
   return total;
 }
+function overlaps(e, window) {
+  const start = Date.parse(e.timestamp);
+  const end = start + e.duration * 1000;
+  return window.some((w) => start < w.end && end > w.start);
+}
 async function buildDocket(aw, config, session, end) {
-  const window = activeWindow(session, end);
+  const window = sessionsOf(session, end);
   const total = window.reduce((sum, i) => sum + i.end - i.start, 0);
   const start = new Date(session.startedAt);
   const blocks = [];
+  let files = [];
   let activeMs = total;
   if (await aw.ok()) {
     const buckets = await aw.buckets();
@@ -1421,6 +1545,13 @@ async function buildDocket(aw, config, session, end) {
       pieces = dropShort(splitLong(mergePieces(attachDomains(pieces, web))));
       blocks.push(...applyPrivate(pieces, config.private).map((p) => blockOf(config.device, p)));
     }
+    const editors = buckets.filter((b) => b.type === EDITOR_BUCKET);
+    const edits = (await Promise.all(editors.map((b) => aw.events(b.id, start, end)))).flat();
+    files = filesTouched(
+      edits
+        .filter((e) => overlaps(e, window))
+        .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)),
+    ).filter((name) => !isPrivate({ app: '', title: name, domain: null }, config.private));
   }
   return {
     session,
@@ -1428,14 +1559,11 @@ async function buildDocket(aw, config, session, end) {
     blocks,
     activeMs,
     idleMs: Math.max(0, total - activeMs),
+    files,
   };
 }
 function utc(iso2) {
   return `${iso2.slice(0, 10)} ${iso2.slice(11, 16)} UTC`;
-}
-function duration(ms) {
-  const m = Math.round(ms / 60000);
-  return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
 }
 function inert(value) {
   return value
@@ -1444,9 +1572,6 @@ function inert(value) {
     .replace(/[\\`*_[\]()!<>|#~:]/g, '\\$&')
     .replace(/www\./gi, (m) => `${m.slice(0, 3)}\\.`)
     .replace(/@/g, '@​');
-}
-function blockMs(b) {
-  return Date.parse(b.endedAt) - Date.parse(b.startedAt);
 }
 function sweepWindow(window, now) {
   return markSwept(
@@ -1467,6 +1592,10 @@ function docketMarkdown(docket, t) {
     `- Session: ${utc(s.startedAt)} to ${utc(docket.endedAt)}`,
     `- Active: ${duration(docket.activeMs)} (idle ${duration(docket.idleMs)})`,
     '',
+    '### Summary',
+    '',
+    inert(t.summary),
+    '',
     '### Timeline',
     '',
   ];
@@ -1481,18 +1610,25 @@ function docketMarkdown(docket, t) {
   } else {
     lines.push('No activity blocks.');
   }
-  const totals = new Map();
-  for (const b of t.blocks)
-    totals.set(b.domain ?? b.app, (totals.get(b.domain ?? b.app) ?? 0) + blockMs(b));
+  lines.push('', '### Sessions', '', '| Start | End | Length |', '| --- | --- | --- |');
+  for (const w of sessionsOf(s, new Date(docket.endedAt))) {
+    const from = new Date(w.start).toISOString();
+    lines.push(
+      `| ${utc(from)} | ${utc(new Date(w.end).toISOString())} | ${duration(w.end - w.start)} |`,
+    );
+  }
+  const totals = timeByAppOrSite(t.blocks);
   lines.push('', '### Apps and sites', '');
-  if (totals.size) {
+  if (totals.length) {
     lines.push('| App or site | Time |', '| --- | --- |');
-    for (const [name, ms] of [...totals].sort((a, b) => b[1] - a[1])) {
-      lines.push(`| ${inert(name)} | ${duration(ms)} |`);
-    }
+    for (const { name, ms } of totals) lines.push(`| ${inert(name)} | ${duration(ms)} |`);
   } else {
     lines.push('None.');
   }
+  if (t.files.length) {
+    lines.push('', '### Files', '', ...t.files.map((f) => `- ${inert(f)}`));
+  }
+  lines.push('', `Screenshots: ${t.shots.length}`);
   if (t.evidence.trim()) {
     const heading = t.outcome === 'blocked' ? 'Blocker' : 'Evidence this is complete';
     const evidence = t.evidence
@@ -1522,6 +1658,17 @@ async function approve(deps, config, session) {
   const docket = await buildDocket(deps.aw, config, session, end);
   const shots = await listShots(session.id);
   const who = (await deps.client.me())?.name ?? config.device;
+  const summaryOf = (choice, blocks2, shots2) =>
+    summarise({
+      identifier: session.identifier,
+      title: session.title,
+      sessions: sessionsOf(session, end),
+      activeMs: docket.activeMs,
+      blocks: blocks2,
+      shots: shots2,
+      outcome: choice.outcome,
+      evidence: choice.evidence,
+    });
   const sample = embedUrl('/attachments/00000000-0000-0000-0000-000000000000/raw');
   const baseBytes = Buffer.byteLength(
     docketMarkdown(docket, {
@@ -1531,6 +1678,8 @@ async function approve(deps, config, session) {
       outcome: 'complete',
       evidence: '',
       shots: shots.map((s) => ({ name: s.name, url: sample })),
+      summary: summaryOf({ outcome: 'complete', evidence: '' }, docket.blocks, shots.length),
+      files: docket.files,
     }),
   );
   const review = await startReview({
@@ -1541,6 +1690,15 @@ async function approve(deps, config, session) {
       identifier: session.identifier,
       filename: docketFilename(session, end.toISOString()),
       baseBytes,
+      files: docket.files,
+    },
+    summarise: (choice) => {
+      const keys2 = new Set(choice.blocks);
+      return summaryOf(
+        choice,
+        docket.blocks.filter((b) => keys2.has(b.sourceKey)),
+        choice.shots.length,
+      );
     },
     timeoutMs: deps.reviewTimeoutMs,
   });
@@ -1550,6 +1708,7 @@ async function approve(deps, config, session) {
   if (!decision.approved) return { decision, attach: null };
   const keys = new Set(decision.blocks);
   const ticked = new Set(decision.shots);
+  const blocks = docket.blocks.filter((b) => keys.has(b.sourceKey));
   const attach = {
     endedAt: docket.endedAt,
     who,
@@ -1557,8 +1716,10 @@ async function approve(deps, config, session) {
     evidence: decision.evidence,
     activeMs: docket.activeMs,
     idleMs: docket.idleMs,
-    blocks: docket.blocks.filter((b) => keys.has(b.sourceKey)),
+    blocks,
     shots: shots.filter((s) => ticked.has(s.name)).map((s) => s.name),
+    summary: summaryOf(decision, blocks, ticked.size),
+    files: decision.files,
     uploaded: {},
     docketFile: null,
     docket: null,
@@ -1611,6 +1772,7 @@ async function finishSession(deps, config, identifier, options) {
     blocks: attach.blocks,
     activeMs: attach.activeMs,
     idleMs: attach.idleMs,
+    files: attach.files ?? [],
   };
   const markdown = docketMarkdown(docket, {
     who: attach.who,
@@ -1619,6 +1781,8 @@ async function finishSession(deps, config, identifier, options) {
     outcome: attach.outcome,
     evidence: attach.evidence,
     shots: attach.shots.map((name) => ({ name, url: attach.uploaded[name].url })),
+    summary: attach.summary ?? '',
+    files: attach.files ?? [],
   });
   const filename = docketFilename(session, attach.endedAt);
   if (typeof attach.docketFile !== 'string') {
@@ -1636,6 +1800,7 @@ async function finishSession(deps, config, identifier, options) {
       clientKey: session.id,
       outcome: attach.outcome,
       evidence: attach.evidence,
+      ...(attach.summary ? { summary: attach.summary } : {}),
       body: markdown,
       device: config.device,
       sessionStartedAt: session.startedAt,
@@ -1663,7 +1828,7 @@ async function finishSession(deps, config, identifier, options) {
     await step(() => (attach.blocksSent = true));
   }
   if (!attach.outboxTrimmed) {
-    await sweepWindow(activeWindow(session, new Date(attach.endedAt)), deps.now());
+    await sweepWindow(sessionsOf(session, new Date(attach.endedAt)), deps.now());
     await step(() => (attach.outboxTrimmed = true));
   }
   if (attach.outcome === 'blocked') {
@@ -1700,7 +1865,7 @@ var LONDON = new Intl.DateTimeFormat('en-CA', {
   month: '2-digit',
   day: '2-digit',
 });
-function londonDay(at) {
+function londonDay2(at) {
   return LONDON.format(typeof at === 'string' ? new Date(at) : at);
 }
 function oldestDay(day) {
@@ -1717,7 +1882,7 @@ function groupRows(blocks) {
   const groups = new Map();
   const sorted = [...blocks].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   for (const block of sorted) {
-    const day = londonDay(block.startedAt);
+    const day = londonDay2(block.startedAt);
     const key = JSON.stringify([day, block.app, block.domain]);
     let group = groups.get(key);
     if (!group) {
@@ -1950,7 +2115,7 @@ function dayTotals(rows, oldest) {
   for (const row of rows) {
     if (row.pile !== 'internal' && row.pile !== 'unclear') continue;
     for (const block of row.blocks) {
-      const date = londonDay(block.startedAt);
+      const date = londonDay2(block.startedAt);
       if (date < oldest) continue;
       const day = days.get(date) ?? { date, internalSeconds: 0, unclearSeconds: 0 };
       if (row.pile === 'internal') day.internalSeconds += seconds(block);
@@ -2028,8 +2193,8 @@ async function send(sweep, config, client, log, now) {
     await saveSweep(sweep);
   }
   if (!sweep.totalsSent) {
-    const days = dayTotals(sweep.rows, oldestDay(sweep.approvedOn ?? londonDay(now)));
-    const sendable = days.filter((d) => d.date >= oldestDay(londonDay(now)));
+    const days = dayTotals(sweep.rows, oldestDay(sweep.approvedOn ?? londonDay2(now)));
+    const sendable = days.filter((d) => d.date >= oldestDay(londonDay2(now)));
     if (sendable.length < days.length) {
       log(
         `internal and unclear time for ${days.length - sendable.length} day` +
@@ -2072,7 +2237,7 @@ async function reviewOutbox(config, client, options) {
   }
   const groups = groupRows(blocks);
   const [open, projects] = await Promise.all([client.openTickets(), client.projects()]);
-  const today = londonDay(now);
+  const today = londonDay2(now);
   const review = await serveReview({
     html: () => page2(groups, open, projects, config.device, oldestDay(today)),
     timeoutMs: options.reviewTimeoutMs,
