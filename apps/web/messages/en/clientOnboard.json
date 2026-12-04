@@ -20,11 +20,11 @@
   "fixAnswers": "Some answers need a look before you send.",
   "sendFailed": "Your answers could not be sent. Please try again.",
   "send": "Send answers",
-  "thanks": "Thank you. We have your answers and the work has started.",
+  "thanks": "Thank you. We have your answers and can start the work.",
   "followHere": "You can follow it here:",
   "orderPage": "your order page",
   "expired": "This link has expired. Reply to your order email and we will send a new one.",
   "invalid": "This link is not valid.",
   "waiting": "Payment received. Getting your order ready.",
-  "paymentReceived": "Payment received. Your onboarding link is on its way; we will be in touch today."
+  "paymentReceived": "Payment received. We will email you a link to a few questions before we start."
 }

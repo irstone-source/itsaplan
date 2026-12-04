@@ -61,6 +61,7 @@ export interface ProofDraft {
   summary: string;
   hours: number;
   screenshots: number;
+  sentAt: string | null;
 }
 
 export interface SendProofInput {

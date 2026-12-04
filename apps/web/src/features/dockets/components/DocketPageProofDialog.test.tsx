@@ -46,6 +46,7 @@ const DRAFT: ProofDraft = {
   summary: 'Built it.',
   hours: 3.16,
   screenshots: 2,
+  sentAt: null,
 };
 
 let dom: JSDOM;

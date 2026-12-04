@@ -318,8 +318,14 @@ async function proofSource(docketId: number) {
 export async function getProofDraft(docketId: number, approverId: string) {
   const { docket, order, packetTitle } = await proofSource(docketId);
   const approverName = (await userName(approverId)) ?? '';
-  const summary = docket.summary ?? docket.evidence ?? '';
+  // The person's own evidence line: the local summary carries hours and app names, which
+  // the lead chooses to share separately.
+  const summary = docket.evidence ?? docket.summary ?? '';
   const number = orderNumber(order.id);
+  const [sent] = await db
+    .select({ sentAt: factoryProof.sentAt })
+    .from(factoryProof)
+    .where(eq(factoryProof.docketId, docketId));
   return {
     orderId: order.id,
     to: order.customerEmail,
@@ -338,6 +344,7 @@ export async function getProofDraft(docketId: number, approverId: string) {
     summary,
     hours: hoursOf(docket.activeSeconds),
     screenshots: imagesOf(docket.attachments).length,
+    sentAt: sent ? iso(sent.sentAt) : null,
   };
 }
 

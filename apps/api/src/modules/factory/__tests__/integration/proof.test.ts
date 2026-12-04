@@ -70,7 +70,7 @@ describe('Proof to client', () => {
 
     expect((await proofOf(god, docket.id).get()).status).toBe(409);
     await approve(god, docket.id);
-    // The summary the time agent writes; set here until the docket route takes it.
+    // With a local summary on the docket, the draft still starts from the evidence.
     await db
       .update(issueDocket)
       .set({ summary: 'Worked on CON-1 for 3h 12m.' })
@@ -82,10 +82,14 @@ describe('Proof to client', () => {
       orderId: order.id,
       to: 'olive@oakwell.example',
       subject: `${order.number}: Profile website build is done`,
-      summary: 'Worked on CON-1 for 3h 12m.',
+      summary: 'Site live at oakwell.example.\nSecond line.',
       hours: 3.2,
       screenshots: 0,
+      sentAt: null,
     });
+    // The lead keeps the send button after approving; the author never gets it.
+    expect((await god.api.dockets({ docketId: docket.id }).get()).data!.canSendProof).toBe(true);
+    expect((await alice.api.dockets({ docketId: docket.id }).get()).data!.canSendProof).toBe(false);
     expect(draft.data!.text).toContain(`Follow your order: ${order.orderUrl}`);
     expect(draft.data!.text).toContain(`Proof reference: ${docket.number}`);
     expect(draft.data!.text).toContain('Root');
@@ -147,6 +151,7 @@ describe('Proof to client', () => {
       })
       .returning();
     expect((await proofOf(god, docket.id).post(sendBody)).status).toBe(409);
+    expect((await proofOf(god, docket.id).get()).data!.sentAt).toBeInstanceOf(Date);
 
     const read = (await con.factory.orders.get({ query: {} })).data!.items[0]!;
     expect(read.packets[0]!.dockets[0]).toMatchObject({

@@ -1,6 +1,6 @@
 {
   "state": {
-    "waiting": "Waiting for your answers",
+    "waiting": "Waiting for answers",
     "ready": "Ready",
     "in_progress": "In progress",
     "done": "Done"

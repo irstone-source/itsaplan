@@ -95,6 +95,7 @@ export const ProofDraft = t.Object({
   summary: t.String(),
   hours: t.Number(),
   screenshots: t.Number(),
+  sentAt: t.Nullable(t.String()),
 });
 
 export const sendProofBody = t.Object({

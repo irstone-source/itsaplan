@@ -54,6 +54,9 @@ export const DocketResponse = t.Object({
   canReview: t.Boolean({
     description: 'The docket waits for review, the caller may review it and is not its author.',
   }),
+  canSendProof: t.Boolean({
+    description: 'The docket is approved and the caller is a lead who may send it as proof.',
+  }),
 });
 
 export const VerifyResponse = t.Object({

@@ -50,6 +50,7 @@ export interface DocketDto {
   moved: boolean | null;
   createdAt: string;
   canReview: boolean;
+  canSendProof: boolean;
 }
 
 // What the caller may do with the project's dockets.
@@ -123,6 +124,7 @@ function toDto(r: Selected, access: DocketAccess, light = false): DocketDto {
     moved: d.reviewStatus === 'approved' || d.reviewStatus === 'returned' ? d.reviewMoved : null,
     createdAt: iso(d.createdAt),
     canReview: access.mayReview && d.reviewStatus === 'pending' && d.authorUserId !== access.userId,
+    canSendProof: access.mayReview && d.status === 'attached' && d.reviewStatus === 'approved',
   };
 }
 

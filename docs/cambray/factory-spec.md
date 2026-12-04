@@ -252,9 +252,10 @@ type ProofDraft = {
   orderId: number; to: string;
   subject: string;                           // "ORD-0007: Profile website build is done"
   text: string;                              // see S4 for the template
-  summary: string;                           // docket.summary ?? docket.evidence ?? ''
+  summary: string;                           // docket.evidence ?? docket.summary ?? ''
   hours: number;                             // activeSeconds / 3600, one decimal
   screenshots: number;                       // image attachments on the docket
+  sentAt: string | null;                     // when the proof of this docket was sent
 };
 
 type SendProofBody = {

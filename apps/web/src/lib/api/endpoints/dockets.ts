@@ -43,6 +43,7 @@ export interface Docket {
   // False when an approval could not move the issue to a completed column.
   moved: boolean | null;
   canReview: boolean;
+  canSendProof: boolean;
 }
 
 export interface DocketVerification {

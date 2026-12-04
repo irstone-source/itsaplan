@@ -9,12 +9,11 @@ import DocketPageProofDialog from './DocketPageProofDialog';
 // "Send proof to client" for a lead, once the docket of an order's packet is approved.
 export default function DocketPageProof({ docket }: { docket: Docket }) {
   const t = useTranslations('factory.proof');
-  const eligible =
-    docket.status === 'attached' && docket.reviewStatus === 'approved' && docket.canReview;
-  const { data: draft } = useProofDraftQuery(docket.id, eligible);
-  const [sent, setSent] = useState<{ to: string; sentAt: string } | 'earlier' | null>(null);
+  const { data: draft } = useProofDraftQuery(docket.id, docket.canSendProof);
+  const [justSent, setSent] = useState<{ to: string; sentAt: string } | 'earlier' | null>(null);
 
-  if (!eligible || !draft) return null;
+  if (!docket.canSendProof || !draft) return null;
+  const sent = justSent ?? (draft.sentAt ? { to: draft.to, sentAt: draft.sentAt } : null);
   return (
     <div className="flex items-center justify-end gap-2 text-sm print:hidden">
       {sent ? (
