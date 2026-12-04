@@ -8,9 +8,11 @@ import {
   playbookItem,
   playbookItemLabel,
   projectColumn,
+  type OnboardingQuestion,
 } from '@repo/db';
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import { HttpError } from '#shared/lib';
+import { assertAssignableMember } from '#modules/members/service';
 import { createIssue } from '#modules/issues/service';
 import { getProjectById } from '#modules/projects/service';
 import { trackedThisMonth } from '#modules/rize/service';
@@ -35,6 +37,9 @@ export interface PlaybookItemRow {
   active: boolean;
   position: number;
   stripePriceId: string | null;
+  ownerUserId: string | null;
+  checklist: string[];
+  onboardingQuestions: OnboardingQuestion[];
 }
 
 export interface PlaybookGroup {
@@ -65,9 +70,13 @@ export interface PlaybookItemInput {
   labelIds?: number[];
   active?: boolean;
   position?: number;
+  ownerUserId?: string | null;
+  checklist?: string[];
+  onboardingQuestions?: OnboardingQuestion[];
+  stripePriceId?: string | null;
 }
 
-async function selectItems(projectId: number, ids?: number[]): Promise<PlaybookItemRow[]> {
+export async function selectItems(projectId: number, ids?: number[]): Promise<PlaybookItemRow[]> {
   const rows = await db
     .select()
     .from(playbookItem)
@@ -103,6 +112,9 @@ async function selectItems(projectId: number, ids?: number[]): Promise<PlaybookI
     active: r.active,
     position: r.position,
     stripePriceId: r.stripePriceId,
+    ownerUserId: r.ownerUserId,
+    checklist: r.checklist,
+    onboardingQuestions: r.onboardingQuestions,
   }));
 }
 
@@ -179,6 +191,30 @@ async function assertItemRefs(projectId: number, input: Partial<PlaybookItemInpu
     if (rows.length !== labelIds.length)
       throw new HttpError(400, 'Labels must belong to this project');
   }
+  if (input.ownerUserId) await assertAssignableMember(projectId, input.ownerUserId, null, 'Owner');
+  if (input.stripePriceId) {
+    const elsewhere = await db
+      .select({ id: playbookItem.id })
+      .from(playbookItem)
+      .where(
+        and(
+          eq(playbookItem.stripePriceId, input.stripePriceId),
+          ne(playbookItem.projectId, projectId),
+        ),
+      )
+      .limit(1);
+    if (elsewhere.length > 0)
+      throw new HttpError(400, 'This Stripe price is already on an item in another project');
+  }
+  const questions = input.onboardingQuestions ?? [];
+  if (new Set(questions.map((q) => q.id)).size !== questions.length)
+    throw new HttpError(400, 'Onboarding question ids must be unique within the item');
+  for (const q of questions) {
+    if (q.kind === 'choice' && !q.options?.length)
+      throw new HttpError(400, `Question ${q.id} is a choice and needs options`);
+    if (q.kind !== 'choice' && q.options)
+      throw new HttpError(400, `Only a choice question has options (${q.id})`);
+  }
 }
 
 async function setItemLabels(itemId: number, labelIds: number[]): Promise<void> {
@@ -209,6 +245,10 @@ export async function createPlaybookItem(
       typeId: input.typeId ?? null,
       active: input.active ?? true,
       position: input.position ?? Date.now() / 1000,
+      ownerUserId: input.ownerUserId ?? null,
+      checklist: input.checklist ?? [],
+      onboardingQuestions: input.onboardingQuestions ?? [],
+      stripePriceId: input.stripePriceId ?? null,
     })
     .returning({ id: playbookItem.id });
   if (input.labelIds?.length) await setItemLabels(row.id, input.labelIds);
@@ -287,6 +327,7 @@ async function byRevenue(items: PlaybookItemRow[]): Promise<PlaybookItemRow[]> {
 
 // The playbook as it stands for one cycle: what its month makes due and is not in it
 // yet, the ad-hoc items, and what is already in it. The month is the start date's.
+// Catalogue items (with a Stripe price) become work through an order, never a cycle.
 export async function getCyclePlaybook(cycleId: number) {
   const c = await cycleRow(cycleId);
   const month = Number(c.startDate.slice(5, 7));
@@ -295,7 +336,9 @@ export async function getCyclePlaybook(cycleId: number) {
     issueId: a.issueId,
   }));
   const inCycle = new Set(added.map((a) => a.itemId));
-  const items = await byRevenue((await selectItems(c.projectId)).filter((i) => i.active));
+  const items = await byRevenue(
+    (await selectItems(c.projectId)).filter((i) => i.active && !i.stripePriceId),
+  );
   return {
     due: items.filter((i) => isDue(i, month) && !inCycle.has(i.id)),
     adHoc: items.filter((i) => i.cadence === 'ad_hoc' && !inCycle.has(i.id)),

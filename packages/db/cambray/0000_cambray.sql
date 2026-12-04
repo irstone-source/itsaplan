@@ -555,3 +555,114 @@ EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
 END $$;
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "time_day_total_user_date_idx" ON "time_day_total" USING btree ("user_id","date");
+--> statement-breakpoint
+ALTER TABLE "playbook_item" ADD COLUMN IF NOT EXISTS "owner_user_id" text;--> statement-breakpoint
+ALTER TABLE "playbook_item" ADD COLUMN IF NOT EXISTS "checklist" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "playbook_item" ADD COLUMN IF NOT EXISTS "onboarding_questions" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "playbook_item" ADD CONSTRAINT "playbook_item_owner_user_id_user_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "playbook_item_stripe_price_idx" ON "playbook_item" USING btree ("stripe_price_id") WHERE "playbook_item"."stripe_price_id" IS NOT NULL;--> statement-breakpoint
+ALTER TABLE "initiative" ADD COLUMN IF NOT EXISTS "client_email" text;--> statement-breakpoint
+ALTER TABLE "initiative" ADD COLUMN IF NOT EXISTS "client_company" text;--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "initiative_client_email_uq" ON "initiative" USING btree ("project_id","client_email") WHERE "initiative"."client_email" IS NOT NULL;--> statement-breakpoint
+ALTER TABLE "issue_docket" ADD COLUMN IF NOT EXISTS "summary" text;--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "factory_order" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"project_id" integer NOT NULL,
+	"initiative_id" integer NOT NULL,
+	"source" text NOT NULL,
+	"stripe_event_id" text,
+	"stripe_session_id" text,
+	"customer_email" text NOT NULL,
+	"customer_name" text DEFAULT '' NOT NULL,
+	"company" text DEFAULT '' NOT NULL,
+	"amount_pence" integer,
+	"currency" text DEFAULT 'gbp' NOT NULL,
+	"reference" text DEFAULT '' NOT NULL,
+	"onboarding_token" text NOT NULL,
+	"onboarding_expires_at" timestamp with time zone NOT NULL,
+	"onboarded_at" timestamp with time zone,
+	"answers" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"order_token" text NOT NULL,
+	"created_by" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "factory_order_stripe_event_id_unique" UNIQUE("stripe_event_id"),
+	CONSTRAINT "factory_order_stripe_session_id_unique" UNIQUE("stripe_session_id"),
+	CONSTRAINT "factory_order_onboarding_token_unique" UNIQUE("onboarding_token"),
+	CONSTRAINT "factory_order_order_token_unique" UNIQUE("order_token"),
+	CONSTRAINT "factory_order_source_check" CHECK ("factory_order"."source" IN ('stripe', 'manual')),
+	CONSTRAINT "factory_order_amount_check" CHECK ("factory_order"."amount_pence" >= 0)
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "factory_order" ADD CONSTRAINT "factory_order_project_id_project_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."project"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "factory_order" ADD CONSTRAINT "factory_order_initiative_id_initiative_id_fk" FOREIGN KEY ("initiative_id") REFERENCES "public"."initiative"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "factory_order" ADD CONSTRAINT "factory_order_created_by_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "factory_order_project_idx" ON "factory_order" USING btree ("project_id","created_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "factory_order_item" (
+	"order_id" integer NOT NULL,
+	"issue_id" integer NOT NULL,
+	"playbook_item_id" integer,
+	"position" integer NOT NULL,
+	CONSTRAINT "factory_order_item_order_id_issue_id_pk" PRIMARY KEY("order_id","issue_id"),
+	CONSTRAINT "factory_order_item_issue_id_unique" UNIQUE("issue_id")
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "factory_order_item" ADD CONSTRAINT "factory_order_item_order_id_factory_order_id_fk" FOREIGN KEY ("order_id") REFERENCES "public"."factory_order"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "factory_order_item" ADD CONSTRAINT "factory_order_item_issue_id_issue_id_fk" FOREIGN KEY ("issue_id") REFERENCES "public"."issue"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "factory_order_item" ADD CONSTRAINT "factory_order_item_playbook_item_id_playbook_item_id_fk" FOREIGN KEY ("playbook_item_id") REFERENCES "public"."playbook_item"("id") ON DELETE set null ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "factory_proof" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"docket_id" integer NOT NULL,
+	"order_id" integer NOT NULL,
+	"to_email" text NOT NULL,
+	"subject" text NOT NULL,
+	"text" text NOT NULL,
+	"summary" text NOT NULL,
+	"include_hours" boolean NOT NULL,
+	"include_screenshots" boolean NOT NULL,
+	"sent_by" text,
+	"sent_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "factory_proof_docket_id_unique" UNIQUE("docket_id")
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "factory_proof" ADD CONSTRAINT "factory_proof_docket_id_issue_docket_id_fk" FOREIGN KEY ("docket_id") REFERENCES "public"."issue_docket"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "factory_proof" ADD CONSTRAINT "factory_proof_order_id_factory_order_id_fk" FOREIGN KEY ("order_id") REFERENCES "public"."factory_order"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "factory_proof" ADD CONSTRAINT "factory_proof_sent_by_user_id_fk" FOREIGN KEY ("sent_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;

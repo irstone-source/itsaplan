@@ -10,6 +10,27 @@ const cadence = t.Union([t.Literal('monthly'), t.Literal('quarterly'), t.Literal
   description: 'monthly: due every cycle; quarterly: due once a quarter; ad_hoc: added by hand.',
 });
 
+// A question a client answers on the onboarding page before a packet from the item starts.
+export const OnboardingQuestion = t.Object({
+  id: t.String({ pattern: '^[a-z0-9_]{1,40}$' }),
+  label: t.String({ minLength: 1, maxLength: 200 }),
+  kind: t.Union([
+    t.Literal('text'),
+    t.Literal('long_text'),
+    t.Literal('url'),
+    t.Literal('email'),
+    t.Literal('choice'),
+  ]),
+  required: t.Boolean(),
+  options: t.Optional(
+    t.Array(t.String({ minLength: 1, maxLength: 100 }), {
+      minItems: 1,
+      maxItems: 20,
+      description: "For kind 'choice' only.",
+    }),
+  ),
+});
+
 export const PlaybookItemResponse = t.Object({
   id: t.Number(),
   initiativeId: t.Number(),
@@ -26,6 +47,9 @@ export const PlaybookItemResponse = t.Object({
   active: t.Boolean(),
   position: t.Number(),
   stripePriceId: t.Nullable(t.String()),
+  ownerUserId: t.Nullable(t.String()),
+  checklist: t.Array(t.String()),
+  onboardingQuestions: t.Array(OnboardingQuestion),
 });
 
 export const PlaybookGroupResponse = t.Object({
@@ -67,6 +91,24 @@ export const createPlaybookItemBody = t.Object({
   labelIds: t.Optional(t.Array(t.Integer())),
   active: t.Optional(t.Boolean()),
   position: t.Optional(t.Number()),
+  ownerUserId: t.Optional(
+    t.Nullable(t.String({ description: 'A project member a work packet is assigned to.' })),
+  ),
+  checklist: t.Optional(
+    t.Array(t.String({ minLength: 1, maxLength: 200 }), {
+      maxItems: 50,
+      description: 'The lines of the "Packet" checklist on each work packet.',
+    }),
+  ),
+  onboardingQuestions: t.Optional(t.Array(OnboardingQuestion, { maxItems: 20 })),
+  stripePriceId: t.Optional(
+    t.Nullable(
+      t.String({
+        pattern: '^price_[A-Za-z0-9]+$',
+        description: 'The Stripe price this item is sold at; makes it a catalogue item.',
+      }),
+    ),
+  ),
 });
 
 export const updatePlaybookItemBody = t.Partial(createPlaybookItemBody);

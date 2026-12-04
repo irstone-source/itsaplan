@@ -181,6 +181,10 @@ secrets:
   s3SecretAccessKey: ""
   # The VAPID private key of Web Push. Empty keeps push off.
   webPushVapidPrivateKey: ""
+  # Stripe orders, test mode only: the whsec_ webhook secret and an sk_test_ or rk_test_
+  # key. Empty keeps the Stripe webhook off.
+  stripeWebhookSecret: ""
+  stripeSecretKey: ""
 
 # -- External database (when postgresql.enabled is false)
 externalDatabase:

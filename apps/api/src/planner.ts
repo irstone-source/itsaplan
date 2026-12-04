@@ -50,6 +50,7 @@ import { performanceRoutes } from './modules/performance';
 import { financeRoutes } from './modules/finance';
 import { trackerRoutes } from './modules/tracker';
 import { playbookRoutes } from './modules/playbook';
+import { factoryRoutes } from './modules/factory';
 import { rizeGodRoutes, timeRoutes } from './modules/rize';
 import { timecapRoutes, timecapTeamRoutes } from './modules/timecap';
 import { docketRoutes } from './modules/dockets';
@@ -130,6 +131,7 @@ export const planner = new Elysia({ name: 'planner' })
   .use(financeRoutes)
   .use(trackerRoutes)
   .use(playbookRoutes)
+  .use(factoryRoutes)
   .use(rizeGodRoutes)
   .use(timeRoutes)
   .use(timecapRoutes)
