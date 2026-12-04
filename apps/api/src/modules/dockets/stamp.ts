@@ -17,27 +17,32 @@ import { quiet } from './draft';
 
 type DocketRow = typeof issueDocket.$inferSelect;
 
-export const FINGERPRINT_VERSION = 1;
+export const FINGERPRINT_VERSION = 2;
 
 // HMAC-SHA256 over the canonical JSON below, keys in this order and attachments in stored
 // order, under a key derived from APP_ENCRYPTION_KEY: someone who can write the database
 // cannot forge a matching fingerprint. Changing APP_ENCRYPTION_KEY makes every earlier
-// docket fail verification.
-export function fingerprintOf(row: {
-  number: string | null;
-  issueId: number;
-  kind: string;
-  outcome: string | null;
-  evidence: string | null;
-  body: string;
-  stampedAt: Date | null;
-  authorUserId: string | null;
-  device: string | null;
-  sessionStartedAt: Date | null;
-  sessionEndedAt: Date | null;
-  activeSeconds: number | null;
-  attachments: DocketAttachment[];
-}): string {
+// docket fail verification. Version 2 adds `summary` as the last key; a docket keeps the
+// version it was stamped with.
+export function fingerprintOf(
+  row: {
+    number: string | null;
+    issueId: number;
+    kind: string;
+    outcome: string | null;
+    evidence: string | null;
+    body: string;
+    stampedAt: Date | null;
+    authorUserId: string | null;
+    device: string | null;
+    sessionStartedAt: Date | null;
+    sessionEndedAt: Date | null;
+    activeSeconds: number | null;
+    attachments: DocketAttachment[];
+    summary: string | null;
+  },
+  version: number = FINGERPRINT_VERSION,
+): string {
   const canonical = JSON.stringify({
     number: row.number,
     issueId: row.issueId,
@@ -58,6 +63,7 @@ export function fingerprintOf(row: {
       bytes: a.bytes,
       sha256: a.sha256,
     })),
+    ...(version >= 2 ? { summary: row.summary } : {}),
   });
   return createHmac('sha256', derivedKey('itsaplan-docket-v1')).update(canonical).digest('hex');
 }
@@ -239,7 +245,7 @@ export async function verifyDocket(docketId: number): Promise<VerifyResult> {
     throw new HttpError(409, 'Only a stamped docket can be verified');
   }
   const problems: string[] = [];
-  if (fingerprintOf(row) !== row.fingerprint) {
+  if (fingerprintOf(row, row.fingerprintVersion ?? 1) !== row.fingerprint) {
     problems.push('The docket body or details changed since stamping');
   }
   const [comment] = row.commentId

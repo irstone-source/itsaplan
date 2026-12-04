@@ -24,6 +24,7 @@ export interface DocketDto {
   status: 'draft' | 'attached' | 'discarded';
   outcome: 'complete' | 'blocked' | null;
   evidence: string | null;
+  summary: string | null;
   body: string;
   issue: { id: number; identifier: string; title: string; projectKey: string };
   client: { id: number; name: string } | null;
@@ -96,6 +97,7 @@ function toDto(r: Selected, access: DocketAccess, light = false): DocketDto {
     status: d.status as DocketDto['status'],
     outcome: d.outcome as DocketDto['outcome'],
     evidence: d.evidence,
+    summary: d.summary,
     body: light ? '' : d.body,
     issue: {
       id: d.issueId,
@@ -245,6 +247,7 @@ export interface SessionDocketInput {
   clientKey: string;
   outcome: 'complete' | 'blocked';
   evidence: string;
+  summary?: string;
   body: string;
   device: string;
   sessionStartedAt: string;
@@ -322,6 +325,7 @@ export async function createSessionDocket(
       clientKey: input.clientKey,
       outcome: input.outcome,
       evidence: input.evidence,
+      summary: input.summary ?? null,
       body: sanitiseBody(input.body),
       authorUserId: userId,
       device: input.device,

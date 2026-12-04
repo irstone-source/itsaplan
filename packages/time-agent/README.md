@@ -96,12 +96,24 @@ warning.
 below, cut to the session and its pauses), time per app and site, active and idle time,
 and the screenshots. The review page asks for the outcome: **Complete**, with the evidence
 that it is done, or **Blocked**, with the blocker. The text is required and is added to the
-docket under "Evidence this is complete" or "Blocker". **Attach** then:
+docket under "Evidence this is complete" or "Blocker".
+
+The page also shows a **Summary**: one paragraph written on this computer from the blocks
+and screenshots left ticked, the outcome and the first line of the evidence, with no model
+call and no window title ("Worked on CON-158 Build it for 3h 10m across 2 sessions on 4
+December 2026, between 09:05 and 14:20. Most of the time was in Figma (1h 40m), ...").
+Times are Europe/London. A **Files** list gives the base names (no folders) of the files an
+ActivityWatch editor watcher (`app.editor.activity`) saw during the active time, minus any
+that match a private title word; each is unticked, and only a ticked name goes in the
+docket. The docket markdown has the sections Summary, Timeline, Sessions, Apps and sites,
+Files (when any are ticked), the screenshot count, then the evidence and the screenshots.
+The summary and the ticked file names are kept in `session.json` at approval, so a resumed
+`finish` sends the same text. **Attach** then:
 
 1. uploads each ticked screenshot to `POST /issues/:id/attachments`;
 2. uploads the docket as `docket-CON-158-<date>.md` to the same route;
-3. sends the docket to `POST /issues/:id/dockets`, with the session id as `clientKey` and
-   the publicIds of the screenshots and the `.md` file. Plan stamps it with a number
+3. sends the docket to `POST /issues/:id/dockets`, with the session id as `clientKey`, the
+   summary and the publicIds of the screenshots and the `.md` file. Plan stamps it with a number
    (`D-CON-158-001`), the server time and an HMAC-SHA256 fingerprint over the docket and the bytes
    of those files, and posts it to the ticket as a comment, with the screenshots embedded
    the way the web editor embeds an uploaded image (`/media/attachments/<id>/raw`). Window

@@ -264,6 +264,10 @@ describe('work session', () => {
       clientKey: session.id,
       outcome: 'complete',
       evidence: 'Wrote the docket flow.',
+      summary:
+        'Worked on CON-158 Build it for 30m on 2 November 2026, between 10:00 and 10:30. ' +
+        'Most of the time was in Code (22m). 2 screenshots attached. ' +
+        'Outcome: complete. Evidence: Wrote the docket flow.',
       body: expect.any(String),
       device: 'mac',
       sessionStartedAt: t('10:00').toISOString(),
@@ -505,6 +509,7 @@ describe('review server', () => {
       approved: true,
       blocks: ['abcdef0123'],
       shots: [],
+      files: [],
       outcome: 'complete',
       evidence: '',
     });
@@ -641,7 +646,14 @@ describe('review fixes', () => {
       domain: 'e.com',
     };
     const md = docketMarkdown(
-      { session, endedAt: t('10:30').toISOString(), blocks: [block], activeMs: 0, idleMs: 0 },
+      {
+        session,
+        endedAt: t('10:30').toISOString(),
+        blocks: [block],
+        activeMs: 0,
+        idleMs: 0,
+        files: [],
+      },
       {
         who: '@who',
         device: 'mac',
@@ -649,6 +661,8 @@ describe('review fixes', () => {
         outcome: 'complete',
         evidence: `Thanks @ian\n\n${EVIL}`,
         shots: [],
+        summary: `Summary ${EVIL}`,
+        files: [EVIL],
       },
     );
     expect(md).not.toMatch(/@(?!\u200b)/);
@@ -773,6 +787,7 @@ describe('review fixes', () => {
     }
     const dockets = posts.filter((r) => r.path === '/issues/42/dockets');
     expect(dockets).toHaveLength(2);
+    expect((dockets[0].json as { summary: string }).summary).toContain('Evidence: Done.');
     expect(dockets[1].json).toEqual(dockets[0].json);
     expect(posts.filter((r) => r.path === '/time/agent/blocks')).toHaveLength(1);
     expect(await openSession()).toBeNull();

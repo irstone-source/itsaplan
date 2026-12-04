@@ -13,6 +13,9 @@ export const DocketResponse = t.Object({
   status: t.UnionEnum(['draft', 'attached', 'discarded']),
   outcome: t.Nullable(t.UnionEnum(['complete', 'blocked'])),
   evidence: t.Nullable(t.String()),
+  summary: t.Nullable(
+    t.String({ description: 'The plain-English paragraph the time agent wrote; null otherwise.' }),
+  ),
   body: t.String(),
   issue: t.Object({
     id: t.Number(),
@@ -71,6 +74,13 @@ export const createSessionDocketBody = t.Object({
     maxLength: 20_000,
     description: 'What shows the work is done, or what blocks it.',
   }),
+  summary: t.Optional(
+    t.String({
+      minLength: 1,
+      maxLength: 2000,
+      description: "One paragraph built on the person's computer from what they approved.",
+    }),
+  ),
   body: t.String({ minLength: 1, maxLength: 45_000, description: 'The docket markdown.' }),
   device: t.String({ minLength: 1, maxLength: 200 }),
   sessionStartedAt: t.String({ description: 'ISO 8601' }),

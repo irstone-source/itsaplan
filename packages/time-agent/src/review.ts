@@ -17,6 +17,8 @@ export interface DocketInfo {
   filename: string;
   // Size of the docket markdown with every block and no evidence text.
   baseBytes: number;
+  // Base names of the files an editor saw; each is sent only when ticked.
+  files: string[];
 }
 
 export interface ReviewInput {
@@ -25,14 +27,22 @@ export interface ReviewInput {
   shots: Shot[];
   // Set for a work-session docket; absent for outbox blocks.
   docket?: DocketInfo;
+  // The docket summary of a choice, shown live on the page.
+  summarise?: (choice: Choice) => string;
   timeoutMs?: number;
 }
 
 export type Outcome = 'complete' | 'blocked';
 
-export type Decision =
-  | Closed
-  | { approved: true; blocks: string[]; shots: string[]; outcome: Outcome; evidence: string };
+export interface Choice {
+  blocks: string[];
+  shots: string[];
+  files: string[];
+  outcome: Outcome;
+  evidence: string;
+}
+
+export type Decision = Closed | ({ approved: true } & Choice);
 
 export type Review = Served<Exclude<Decision, Closed>>;
 
@@ -68,6 +78,12 @@ function page(input: ReviewInput, token: string): string {
         ` (${s.bytes.toLocaleString('en-GB')} bytes)</span></label>`,
     )
     .join('');
+  const files = (docket?.files ?? [])
+    .map(
+      (f) =>
+        `<li><label><input type="checkbox" class="file" value="${esc(f)}"> ${esc(f)}</label></li>`,
+    )
+    .join('');
   const data = JSON.stringify({
     docket: docket ?? null,
     shots: input.shots.map((s) => ({ name: s.name, bytes: s.bytes })),
@@ -93,7 +109,9 @@ button{font:inherit;padding:8px 18px;margin-right:8px;cursor:pointer}
 ${rows ? `<table><tr><th></th><th>When (UTC)</th><th>Length</th><th>App</th><th>Site</th><th>Window (stays on this computer)</th></tr>${rows}</table>` : '<p>No time blocks.</p>'}
 ${
   docket
-    ? `<h2>Screenshots</h2><p class="note">A screenshot shows everything on the screen at that moment, including windows that were not in front and notifications. Untick a screenshot to keep it off the ticket; it is then deleted from this computer.</p>${shots ? `<div class="shots">${shots}</div>` : '<p>No screenshots.</p>'}
+    ? `<h2>Summary</h2><p class="uploads" id="summary"></p><p class="note">Written from the blocks and screenshots you leave ticked. Window titles are not used.</p>
+<h2>Files</h2>${files ? `<p class="note">Tick a file name to include it in the docket.</p><ul>${files}</ul>` : '<p>No files.</p>'}
+<h2>Screenshots</h2><p class="note">A screenshot shows everything on the screen at that moment, including windows that were not in front and notifications. Untick a screenshot to keep it off the ticket; it is then deleted from this computer.</p>${shots ? `<div class="shots">${shots}</div>` : '<p>No screenshots.</p>'}
 <h2>Evidence this is complete, or the blocker</h2>
 <p><label><input type="radio" name="outcome" value="complete" checked> Complete</label> &nbsp; <label><input type="radio" name="outcome" value="blocked"> Blocked</label></p>
 <textarea id="evidence" placeholder="Complete: what shows the outcome is done (link, result, sign-off). Blocked: what is stopping it and who can unblock it."></textarea>
@@ -120,10 +138,20 @@ function update() {
     const id = DATA.docket.identifier;
     items.push('a stamped docket on ' + id + (outcome() === 'blocked' ? '; ' + id + ' stays open' : ' (sent to a lead for review)'));
   }
+  const files = ticked('file').length;
+  if (files) items.push(files + ' file name' + (files === 1 ? '' : 's') + ' in the docket, no folders');
   const blocks = ticked('block').length;
   items.push(blocks + ' time block' + (blocks === 1 ? '' : 's') + (DATA.docket ? ', logged against ' + DATA.docket.identifier : '') + ': start, end, app and site, no window title');
   document.getElementById('uploads').innerHTML = '';
   for (const text of items) { const li = document.createElement('li'); li.textContent = text; document.getElementById('uploads').append(li); }
+  if (DATA.docket) preview();
+}
+const choice = () => ({ blocks: ticked('block'), shots: ticked('shot-box'), files: ticked('file'), outcome: outcome(), evidence: evidence() });
+let asked = 0;
+async function preview() {
+  const n = ++asked;
+  const res = await fetch('preview?token=' + encodeURIComponent(TOKEN), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(choice()) });
+  if (res.ok && n === asked) document.getElementById('summary').textContent = (await res.json()).text;
 }
 document.addEventListener('change', update);
 document.addEventListener('input', update);
@@ -134,7 +162,7 @@ async function finish(path, body) {
 }
 document.getElementById('go').onclick = () => {
   if (DATA.docket && !evidence().trim()) { document.getElementById('need').hidden = false; return; }
-  finish('approve', { blocks: ticked('block'), shots: ticked('shot-box'), outcome: outcome(), evidence: evidence() });
+  finish('approve', choice());
 };
 document.getElementById('cancel').onclick = () => finish('cancel', {});
 </script></body></html>`;
@@ -183,6 +211,8 @@ export interface ServeInput<T> {
   shots?: Shot[];
   // The decision from the posted body, or why the body is refused (400).
   approve: (body: Record<string, unknown>) => Promise<T | { error: string }>;
+  // Text computed from a posted body, answered at POST /preview.
+  preview?: (body: Record<string, unknown>) => string;
   timeoutMs?: number;
 }
 
@@ -230,6 +260,13 @@ export async function serveReview<T extends object>(input: ServeInput<T>): Promi
       decide(result);
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/preview' && input.preview) {
+      const text = input.preview(
+        JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>,
+      );
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ text }));
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/cancel') {
       res.writeHead(200, DONE_HEADERS).end('{"ok":true}');
       decide({ approved: false, reason: 'cancelled' });
@@ -265,20 +302,24 @@ export async function serveReview<T extends object>(input: ServeInput<T>): Promi
 export function startReview(input: ReviewInput): Promise<Review> {
   const shots = new Set(input.shots.map((s) => s.name));
   const keys = new Set(input.blocks.map((b) => b.sourceKey));
+  const files = new Set(input.docket?.files ?? []);
+  const choiceOf = (body: Record<string, unknown>): Choice => ({
+    blocks: strings(body.blocks).filter((k) => keys.has(k)),
+    shots: strings(body.shots).filter((n) => shots.has(n)),
+    files: strings(body.files).filter((f) => files.has(f)),
+    outcome: body.outcome === 'blocked' ? 'blocked' : 'complete',
+    evidence: typeof body.evidence === 'string' ? body.evidence.slice(0, 20_000) : '',
+  });
+  const summarise = input.summarise;
   return serveReview<Exclude<Decision, Closed>>({
     html: (token) => page(input, token),
     shots: input.shots,
     timeoutMs: input.timeoutMs,
     approve: async (body) => {
-      const evidence = typeof body.evidence === 'string' ? body.evidence.slice(0, 20_000) : '';
-      if (input.docket && !evidence.trim()) return { error: 'evidence required' };
-      return {
-        approved: true,
-        blocks: strings(body.blocks).filter((k) => keys.has(k)),
-        shots: strings(body.shots).filter((n) => shots.has(n)),
-        outcome: body.outcome === 'blocked' ? 'blocked' : 'complete',
-        evidence,
-      };
+      const choice = choiceOf(body);
+      if (input.docket && !choice.evidence.trim()) return { error: 'evidence required' };
+      return { approved: true, ...choice };
     },
+    preview: summarise && ((body) => summarise(choiceOf(body))),
   });
 }

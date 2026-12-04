@@ -275,6 +275,10 @@ export interface Attach {
   // The ticked blocks and screenshot names.
   blocks: Block[];
   shots: string[];
+  // The summary built from the ticked items, and the ticked file names. Absent on a session
+  // approved by an older plan-time.
+  summary?: string;
+  files?: string[];
   // Screenshot name → the URL it is embedded by.
   uploaded: Record<string, { id: string; url: string }>;
   // The publicId of the uploaded docket markdown.

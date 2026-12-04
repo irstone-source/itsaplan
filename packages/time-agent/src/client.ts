@@ -77,6 +77,7 @@ export interface NewDocket {
   clientKey: string;
   outcome: 'complete' | 'blocked';
   evidence: string;
+  summary?: string;
   body: string;
   device: string;
   sessionStartedAt: string;
