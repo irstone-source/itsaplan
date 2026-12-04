@@ -18,6 +18,8 @@ import finance from '../../messages/en/finance.json';
 import tracker from '../../messages/en/tracker.json';
 import releases from '../../messages/en/releases.json';
 import playbook from '../../messages/en/playbook.json';
+import factory from '../../messages/en/factory.json';
+import clientOnboard from '../../messages/en/clientOnboard.json';
 import time from '../../messages/en/time.json';
 import timecap from '../../messages/en/timecap.json';
 import inbox from '../../messages/en/inbox.json';
@@ -58,6 +60,8 @@ const coreMessages = {
   tracker,
   releases,
   playbook,
+  factory,
+  clientOnboard,
   time,
   timecap,
   dockets,

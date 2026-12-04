@@ -69,7 +69,7 @@ export default function PlaybookGroupCard({
             <th className="w-64 px-2 py-2 text-start font-normal">{t('fields.cadence')}</th>
             <th className="w-24 px-2 py-2 text-end font-normal">{t('fields.estimate')}</th>
             <th className="w-20 px-2 py-2 text-center font-normal">{t('fields.active')}</th>
-            <th className="w-10" />
+            <th className="w-16" />
           </tr>
         </thead>
         <tbody>

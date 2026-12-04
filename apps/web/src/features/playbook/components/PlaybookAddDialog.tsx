@@ -28,10 +28,14 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { hoursToMinutes, poundsToPence } from '../utils/format';
+import { EMPTY_PACKET, packetInput, packetProblem } from '../utils/packet';
 import { useCreatePlaybookItem } from '../services/playbook.service';
+import PlaybookPacketFields from './PlaybookPacketFields';
 
 export default function PlaybookAddDialog({ projectKey }: { projectKey: string }) {
   const t = useTranslations('playbook');
+  const tPacket = useTranslations('factory.packet');
+  const [packet, setPacket] = useState(EMPTY_PACKET);
   const [open, setOpen] = useState(false);
   const [initiativeId, setInitiativeId] = useState('');
   const [title, setTitle] = useState('');
@@ -42,7 +46,8 @@ export default function PlaybookAddDialog({ projectKey }: { projectKey: string }
   const [cadence, setCadence] = useState<PlaybookCadence>('monthly');
   const { data: initiatives } = useInitiativeOptionsQuery(open ? projectKey : null);
   const create = useCreatePlaybookItem(projectKey);
-  const valid = initiativeId !== '' && title.trim() !== '';
+  const problem = packetProblem(packet);
+  const valid = initiativeId !== '' && title.trim() !== '' && problem == null;
 
   function submit() {
     if (!valid) return;
@@ -55,6 +60,7 @@ export default function PlaybookAddDialog({ projectKey }: { projectKey: string }
         measure: measure.trim(),
         billing,
         cadence,
+        ...packetInput(packet),
       },
       {
         onSuccess: () => {
@@ -63,6 +69,7 @@ export default function PlaybookAddDialog({ projectKey }: { projectKey: string }
           setPrice('');
           setHours('');
           setMeasure('');
+          setPacket(EMPTY_PACKET);
         },
       },
     );
@@ -76,7 +83,7 @@ export default function PlaybookAddDialog({ projectKey }: { projectKey: string }
           {t('add')}
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t('add')}</DialogTitle>
         </DialogHeader>
@@ -170,6 +177,13 @@ export default function PlaybookAddDialog({ projectKey }: { projectKey: string }
             </Select>
           </div>
         </div>
+        <section className="space-y-3 border-t pt-4">
+          <h3 className="text-sm font-medium">{tPacket('title')}</h3>
+          <PlaybookPacketFields projectKey={projectKey} value={packet} onChange={setPacket} />
+          {problem && (
+            <p className="text-sm text-destructive-text">{tPacket(`problems.${problem}`)}</p>
+          )}
+        </section>
         <DialogFooter>
           <Button onClick={submit} disabled={!valid || create.isPending}>
             {t('add')}

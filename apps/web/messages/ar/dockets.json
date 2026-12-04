@@ -17,6 +17,7 @@
     "complete": "Complete",
     "blocked": "Blocked"
   },
+  "summary": "Summary",
   "evidence": "Evidence",
   "blocker": "Blocker",
   "reviewLabel": "Review",

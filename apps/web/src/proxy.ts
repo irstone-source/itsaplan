@@ -16,9 +16,19 @@ const PUBLIC_PATHS = ['/login', '/register'];
 // `/media` streams avatars and attachments from the api, which serves them without
 // a session — a share page opened by a logged-out visitor shows them too.
 // `/p` holds the pages a build serves to anyone (`PublicPage` in `@/cloud`).
+// `/onboard` and `/order` are a client's onboarding and order pages, opened by token.
 // `/protected-media` is intentionally absent: document assets carry private project
 // content and must pass this session gate before their route forwards the cookie.
-const OPEN_PATHS = ['/invite', '/forgot-password', '/reset-password', '/share', '/media', '/p'];
+const OPEN_PATHS = [
+  '/invite',
+  '/forgot-password',
+  '/reset-password',
+  '/share',
+  '/media',
+  '/p',
+  '/onboard',
+  '/order',
+];
 
 // Routes that stream bytes from the api and pass its headers through, including the
 // sandbox policy it puts on a download. The document policy is for html only, and set

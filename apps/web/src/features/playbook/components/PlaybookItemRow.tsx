@@ -22,6 +22,7 @@ import { formatPence } from '@/utils/money';
 import { formatMinutes } from '@/utils/estimate';
 import { hoursToMinutes, poundsToPence } from '../utils/format';
 import { useDeletePlaybookItem, useUpdatePlaybookItem } from '../services/playbook.service';
+import PlaybookPacketDialog from './PlaybookPacketDialog';
 
 // One item, edited in place: a field saves when it loses focus or its value is
 // picked. A reader sees the values instead.
@@ -171,7 +172,8 @@ export default function PlaybookItemRow({
       <td className="px-2 py-1.5 text-center">
         <Switch checked={item.active} onCheckedChange={(active) => save({ active })} />
       </td>
-      <td className="pe-2">
+      <td className="pe-2 whitespace-nowrap">
+        <PlaybookPacketDialog projectKey={projectKey} item={item} />
         <Button
           variant="ghost"
           size="icon-xs"

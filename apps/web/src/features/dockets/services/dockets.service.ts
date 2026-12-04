@@ -1,10 +1,11 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import {
   type DocketRegisterParams,
   getDocket,
   listProjectDockets,
   verifyDocket,
 } from '@/lib/api/endpoints/dockets';
+import { getProofDraft, sendProof, type SendProofInput } from '@/lib/api/endpoints/factory';
 import { qk } from '@/services/queryKeys';
 
 export function useDocketQuery(docketId: number | null) {
@@ -33,5 +34,24 @@ export function useProjectDocketsQuery(projectKey: string | null, params: Docket
     queryFn: () => listProjectDockets(projectKey!, params),
     enabled: projectKey != null,
     placeholderData: keepPreviousData,
+  });
+}
+
+// The proof email of an approved docket on an order's packet. Any refusal (not a lead,
+// not on an order) hides the button, so it is not retried.
+export function useProofDraftQuery(docketId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ['docket', docketId, 'proof'],
+    queryFn: () => getProofDraft(docketId),
+    enabled,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useSendProof(docketId: number) {
+  return useMutation({
+    mutationFn: (input: SendProofInput) => sendProof(docketId, input),
+    meta: { suppressErrorToast: true },
   });
 }

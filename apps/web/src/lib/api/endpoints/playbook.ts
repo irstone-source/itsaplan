@@ -1,4 +1,5 @@
 import { request } from '@/lib/api/core/client';
+import type { OnboardingQuestion } from '@/lib/api/endpoints/onboarding';
 import type { TimeState } from '@/lib/api/endpoints/rize';
 
 export const PLAYBOOK_BILLING = ['billable', 'retainer', 'non_billable'] as const;
@@ -25,7 +26,11 @@ export interface PlaybookItem {
   labelIds: number[];
   active: boolean;
   position: number;
+  // A catalogue item: what a Stripe checkout of this price turns into a work packet.
   stripePriceId: string | null;
+  ownerUserId: string | null;
+  checklist: string[];
+  onboardingQuestions: OnboardingQuestion[];
 }
 
 export interface PlaybookGroup {
@@ -45,7 +50,7 @@ export interface PlaybookGroup {
   items: PlaybookItem[];
 }
 
-export type PlaybookItemInput = Partial<Omit<PlaybookItem, 'id' | 'stripePriceId'>>;
+export type PlaybookItemInput = Partial<Omit<PlaybookItem, 'id'>>;
 
 export const listPlaybook = (projectKey: string) =>
   request<PlaybookGroup[]>(`/projects/${projectKey}/playbook`);

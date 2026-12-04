@@ -22,6 +22,8 @@ export interface Docket {
   status: 'draft' | 'attached' | 'discarded';
   outcome: DocketOutcome | null;
   evidence: string | null;
+  // The plain-English paragraph a session docket was sent with; null on agent dockets.
+  summary: string | null;
   body: string;
   issue: { id: number; identifier: string; title: string; projectKey: string };
   client: { id: number; name: string } | null;
