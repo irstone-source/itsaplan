@@ -305,6 +305,8 @@ god mode, under **License**.
 | `secrets.s3AccessKeyId`          | S3 access key (also RustFS root user)     | `""`    |
 | `secrets.s3SecretAccessKey`      | S3 secret key (also RustFS root password) | `""`    |
 | `secrets.webPushVapidPrivateKey` | Web Push VAPID private key (empty = off)  | `""`    |
+| `secrets.stripeWebhookSecret` | Stripe webhook `whsec_` secret (empty = off) | `""` |
+| `secrets.stripeSecretKey` | Stripe `sk_test_`/`rk_test_` key; live keys are refused | `""` |
 
 ### External services
 

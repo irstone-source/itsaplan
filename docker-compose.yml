@@ -137,6 +137,10 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       # Public origin for incoming Git webhooks when API_URL is private; empty uses API_URL.
       GIT_WEBHOOK_BASE_URL: ${GIT_WEBHOOK_BASE_URL:-}
+      # Stripe orders (test mode only). The webhook answers 503 while the whsec_ secret
+      # is empty; a key that is not sk_test_ or rk_test_ refuses every event.
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       S3_ENDPOINT: http://minio:9000
       S3_BUCKET: ${S3_BUCKET:-planner-attachments}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}

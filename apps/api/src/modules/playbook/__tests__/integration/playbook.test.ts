@@ -298,4 +298,87 @@ describe('Playbook', () => {
       .report.get({ query: { initiativeId: 999999 } });
     expect(missing.status).toBe(404);
   });
+
+  it('keeps the factory fields of an item: owner, checklist, questions and Stripe price', async () => {
+    const { god } = await setup();
+    const alice = await addUser({ name: 'Alice', email: 'alice@example.com' });
+    const stranger = await addUser({ email: 'stranger@example.com' });
+    const { con, cotswold } = await scaffold(god);
+    await joinProject(god, alice, 'CON', 'member');
+    const questions = [
+      { id: 'domain', label: 'Your domain', kind: 'url' as const, required: true },
+      {
+        id: 'tone',
+        label: 'Tone',
+        kind: 'choice' as const,
+        required: false,
+        options: ['Plain', 'Bold'],
+      },
+    ];
+    const created = await con.playbook.post({
+      initiativeId: cotswold.id,
+      title: 'Profile website build',
+      ownerUserId: alice.id,
+      checklist: ['Brief read', 'Site built'],
+      onboardingQuestions: questions,
+      stripePriceId: 'price_profile',
+    });
+    expect(created.status).toBe(201);
+    expect(created.data).toMatchObject({
+      ownerUserId: alice.id,
+      checklist: ['Brief read', 'Site built'],
+      onboardingQuestions: questions,
+      stripePriceId: 'price_profile',
+    });
+    const id = created.data!.id;
+
+    const updated = await con.playbook({ itemId: id }).patch({
+      ownerUserId: null,
+      checklist: ['Done'],
+      onboardingQuestions: [],
+      stripePriceId: null,
+    });
+    expect(updated.data).toMatchObject({
+      ownerUserId: null,
+      checklist: ['Done'],
+      onboardingQuestions: [],
+      stripePriceId: null,
+    });
+    const listed = (await con.playbook.get()).data!.flatMap((g) => g.items);
+    expect(listed.find((i) => i.id === id)).toMatchObject({ checklist: ['Done'] });
+
+    const item = (over: Record<string, unknown>) =>
+      con.playbook.post({ initiativeId: cotswold.id, title: 'x', ...over });
+    expect(
+      (await item({ onboardingQuestions: [{ ...questions[0], id: 'has space' }] })).status,
+    ).toBe(400);
+    expect(
+      (
+        await item({
+          onboardingQuestions: [{ id: 'pick', label: 'Pick', kind: 'choice', required: true }],
+        })
+      ).status,
+    ).toBe(400);
+    expect((await item({ onboardingQuestions: [questions[0], questions[0]] })).status).toBe(400);
+    expect((await item({ ownerUserId: stranger.id })).status).toBe(400);
+    expect((await item({ stripePriceId: 'not_a_price' })).status).toBe(400);
+    expect((await item({ checklist: [''] })).status).toBe(400);
+
+    await createProject(god.api, { key: 'OPS', name: 'Operations' });
+    const ops = god.api.projects({ projectKey: 'OPS' });
+    const shop = (await ops.initiatives.post({ title: 'Shop catalogue' })).data!;
+    await con.playbook({ itemId: id }).patch({ stripePriceId: 'price_profile' });
+    const clash = await ops.playbook.post({
+      initiativeId: shop.id,
+      title: 'Audit',
+      stripePriceId: 'price_profile',
+    });
+    expect(clash.status).toBe(400);
+    const other = (await ops.playbook.post({ initiativeId: shop.id, title: 'Audit' })).data!;
+    expect(
+      (await ops.playbook({ itemId: other.id }).patch({ stripePriceId: 'price_profile' })).status,
+    ).toBe(400);
+    // Several items of one project may share a price: each is one packet of the product.
+    expect((await item({ stripePriceId: 'price_profile' })).status).toBe(201);
+  });
 });

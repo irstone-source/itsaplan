@@ -19,6 +19,8 @@ import { planner } from './planner';
 import { mountMcp } from './mcp/mount';
 import { setMcpApp } from './mcp/app-ref';
 import { gitWebhookRoutes } from './modules/git/webhook';
+import { factoryPublicRoutes } from './modules/factory';
+import { onboardingRoutes } from './modules/onboarding';
 import { scimRoutes } from './modules/scim';
 import { currentUserRoutes } from './modules/current-user';
 import { EmbedSitesSchema } from './modules/settings/model';
@@ -213,6 +215,15 @@ export const app = new Elysia()
               {
                 name: 'Playbook',
                 description: 'Repeatable, outcome-priced deliverables per client initiative',
+              },
+              {
+                name: 'Factory',
+                description:
+                  'Orders from Stripe or entered by hand, their work packets, and proof sent to the client',
+              },
+              {
+                name: 'Onboarding',
+                description: "The client's onboarding page of an order, reached by its token",
               },
               { name: 'Attachments', description: 'Issue attachments and raw bytes' },
               {
@@ -431,6 +442,10 @@ export const app = new Elysia()
   })
   // Inbound repository webhook receiver (authenticated by its per-project secret).
   .use(gitWebhookRoutes)
+  // Stripe orders and the client's order and onboarding pages: authenticated by a Stripe
+  // signature or a token, never a session, so outside the planner's session guard.
+  .use(factoryPublicRoutes)
+  .use(onboardingRoutes)
   // SCIM 2.0 provisioning (authenticated by the instance SCIM bearer token). Mounted
   // here rather than under the planner: the planner's session guard would answer 401
   // before the bearer check runs, and its error handler emits a body SCIM does not

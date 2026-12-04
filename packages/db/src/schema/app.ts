@@ -1777,6 +1777,10 @@ export const initiative = pgTable(
     // The team minutes a month the client's work is allocated, split into a floor,
     // a ceiling and a buffer released to internal work.
     monthlyMinutes: integer('monthly_minutes'),
+    // The buyer behind a client initiative made by a factory order: a returning
+    // client's next order is filed under the initiative with their email.
+    clientEmail: text('client_email'),
+    clientCompany: text('client_company'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1797,6 +1801,9 @@ export const initiative = pgTable(
       sql`${t.status} IN ('proposed', 'planned', 'active', 'completed', 'canceled')`,
     ),
     index('initiative_project_idx').on(t.projectId, t.position),
+    uniqueIndex('initiative_client_email_uq')
+      .on(t.projectId, t.clientEmail)
+      .where(sql`${t.clientEmail} IS NOT NULL`),
   ],
 );
 
@@ -2276,6 +2283,14 @@ export const playbookItem = pgTable(
     active: boolean('active').notNull().default(true),
     position: doublePrecision('position').notNull().default(0),
     stripePriceId: text('stripe_price_id'),
+    // Who a work packet made from this item is assigned to, the lines of its "Packet"
+    // checklist, and what the client is asked before the work starts.
+    ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'set null' }),
+    checklist: jsonb('checklist').$type<string[]>().notNull().default([]),
+    onboardingQuestions: jsonb('onboarding_questions')
+      .$type<OnboardingQuestion[]>()
+      .notNull()
+      .default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -2289,8 +2304,101 @@ export const playbookItem = pgTable(
     check('playbook_item_cadence_check', sql`${t.cadence} IN ('monthly', 'quarterly', 'ad_hoc')`),
     check('playbook_item_quarter_month_check', sql`${t.quarterMonth} BETWEEN 1 AND 3`),
     index('playbook_item_project_idx').on(t.projectId, t.initiativeId, t.position),
+    // Not unique: one Stripe price can stand for several packets.
+    index('playbook_item_stripe_price_idx')
+      .on(t.stripePriceId)
+      .where(sql`${t.stripePriceId} IS NOT NULL`),
   ],
 );
+
+export interface OnboardingQuestion {
+  id: string;
+  label: string;
+  kind: 'text' | 'long_text' | 'url' | 'email' | 'choice';
+  required: boolean;
+  options?: string[];
+}
+
+export interface OnboardingAnswer {
+  itemId: number;
+  questionId: string;
+  label: string;
+  value: string;
+}
+
+// A sale: a Stripe checkout or an order a person entered. Its packets are the issues
+// in factory_order_item; the answers are what the client gave on the onboarding page.
+export const factoryOrder = pgTable(
+  'factory_order',
+  {
+    id: serial('id').primaryKey(),
+    projectId: integer('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    initiativeId: integer('initiative_id')
+      .notNull()
+      .references(() => initiative.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    stripeEventId: text('stripe_event_id').unique(),
+    stripeSessionId: text('stripe_session_id').unique(),
+    customerEmail: text('customer_email').notNull(),
+    customerName: text('customer_name').notNull().default(''),
+    company: text('company').notNull().default(''),
+    amountPence: integer('amount_pence'),
+    currency: text('currency').notNull().default('gbp'),
+    reference: text('reference').notNull().default(''),
+    onboardingToken: text('onboarding_token').notNull().unique(),
+    onboardingExpiresAt: timestamp('onboarding_expires_at', { withTimezone: true }).notNull(),
+    onboardedAt: timestamp('onboarded_at', { withTimezone: true }),
+    answers: jsonb('answers').$type<OnboardingAnswer[]>().notNull().default([]),
+    orderToken: text('order_token').notNull().unique(),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('factory_order_source_check', sql`${t.source} IN ('stripe', 'manual')`),
+    check('factory_order_amount_check', sql`${t.amountPence} >= 0`),
+    index('factory_order_project_idx').on(t.projectId, t.createdAt.desc()),
+  ],
+);
+
+export const factoryOrderItem = pgTable(
+  'factory_order_item',
+  {
+    orderId: integer('order_id')
+      .notNull()
+      .references(() => factoryOrder.id, { onDelete: 'cascade' }),
+    issueId: integer('issue_id')
+      .notNull()
+      .unique()
+      .references(() => issue.id, { onDelete: 'cascade' }),
+    playbookItemId: integer('playbook_item_id').references(() => playbookItem.id, {
+      onDelete: 'set null',
+    }),
+    position: integer('position').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orderId, t.issueId] })],
+);
+
+// The proof of a finished packet as it was emailed to the client, one per docket.
+export const factoryProof = pgTable('factory_proof', {
+  id: serial('id').primaryKey(),
+  docketId: integer('docket_id')
+    .notNull()
+    .unique()
+    .references(() => issueDocket.id, { onDelete: 'cascade' }),
+  orderId: integer('order_id')
+    .notNull()
+    .references(() => factoryOrder.id, { onDelete: 'cascade' }),
+  toEmail: text('to_email').notNull(),
+  subject: text('subject').notNull(),
+  text: text('text').notNull(),
+  summary: text('summary').notNull(),
+  includeHours: boolean('include_hours').notNull(),
+  includeScreenshots: boolean('include_screenshots').notNull(),
+  sentBy: text('sent_by').references(() => user.id, { onDelete: 'set null' }),
+  sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const playbookItemLabel = pgTable(
   'playbook_item_label',
@@ -2663,6 +2771,7 @@ export const issueDocket = pgTable(
     clientKey: text('client_key'),
     outcome: text('outcome'),
     evidence: text('evidence'),
+    summary: text('summary'),
     body: text('body').notNull(),
     authorUserId: text('author_user_id').references(() => user.id, { onDelete: 'set null' }),
     device: text('device'),
